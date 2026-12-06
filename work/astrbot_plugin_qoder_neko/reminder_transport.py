@@ -115,24 +115,32 @@ async def _send_wechat(
         return DeliveryResult("retry", "wechat_adapter_unavailable")
 
     message = _message_chain(target_id, text)
-    cancelled = False
+    admitted = None
 
     def admit_native_send() -> bool:
-        nonlocal cancelled
-        assert before_send is not None
-        cancelled = not before_send()
-        return not cancelled
+        nonlocal admitted
+        admitted = before_send is None or before_send()
+        return admitted
 
-    options = {"before_send": admit_native_send} if before_send is not None else {}
     try:
-        sent = await adapter.send_chain(group_id, message, **options)
+        sent = await adapter.send_chain(group_id, message, before_send=admit_native_send)
     except native.GroupMembersUnavailable as error:
-        if error.code in {"members_unavailable", "account_identity_mismatch"}:
-            return DeliveryResult("rejected", "wechat_member_unavailable")
+        if error.code == "account_identity_mismatch":
+            return DeliveryResult("rejected", "wechat_account_changed")
+        if error.code == "auth_required":
+            return DeliveryResult("retry", "wechat_offline")
+        # A missing member in the cached roster leaves membership unconfirmed.
         return DeliveryResult("retry", "wechat_member_check_unavailable")
     except native.NativeAPIError as error:
         if error.code == "auth_required":
             return DeliveryResult("retry", "wechat_offline")
+        if error.status == 409 and error.code in {
+            "mention_member_unavailable", "mention_group_membership_unavailable",
+            "group_contact_unavailable", "group_state_incomplete",
+        }:
+            return DeliveryResult("retry", "wechat_member_check_unavailable")
+        if admitted is None and (error.status in {0, 408, 429} or 500 <= error.status < 600):
+            return DeliveryResult("retry", "wechat_member_check_unavailable")
         if 400 <= error.status < 500 and error.status not in {408, 429}:
             return DeliveryResult("rejected", "wechat_send_rejected")
         return DeliveryResult("uncertain", "wechat_send_unconfirmed")
@@ -143,6 +151,6 @@ async def _send_wechat(
         return DeliveryResult("uncertain", "wechat_send_unconfirmed")
     except (OSError, RuntimeError, ValueError, TimeoutError):
         return DeliveryResult("uncertain", "wechat_send_unconfirmed")
-    if cancelled:
+    if admitted is False:
         return DeliveryResult("rejected", "cancelled_before_send")
     return DeliveryResult("sent") if sent else DeliveryResult("retry", "wechat_send_paused")

@@ -1,0 +1,28 @@
+#!/bin/bash
+
+set -euo pipefail
+
+# The plugin's normal defaults target native ChatGPT login. AstrBot on this
+# host uses the authenticated local Responses gateway with the same account.
+args=()
+while (($#)); do
+    case "$1" in
+        -c|--config)
+            if [[ ${2-} == 'model_provider="openai"' || ${2-} == 'forced_login_method="chatgpt"' ]]; then
+                shift 2
+                continue
+            fi
+            ;;
+    esac
+    args+=("$1")
+    shift
+done
+
+exec /srv/sibot/bin/codex-proxy "${args[@]}" \
+    -c 'model_provider="si_astrbot"' \
+    -c 'model_providers.si_astrbot.name="AstrBot Codex Gateway"' \
+    -c 'model_providers.si_astrbot.base_url="http://127.0.0.1:8317/v1"' \
+    -c 'model_providers.si_astrbot.wire_api="responses"' \
+    -c 'model_providers.si_astrbot.supports_websockets=false' \
+    -c 'model_providers.si_astrbot.auth.command="/usr/bin/cat"' \
+    -c 'model_providers.si_astrbot.auth.args=["/etc/sibot-codex-client/api.key"]'

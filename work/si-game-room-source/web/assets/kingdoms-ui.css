@@ -1,0 +1,184 @@
+/* Mounted standards around a campaign map; the field follows seat order clockwise. */
+#app[data-kind="kingdoms"] .match-layout {
+  --war-ink: #211c18;
+  --war-writing: #372719;
+  --war-paper: #ebd7ac;
+  --war-brass: #cfab70;
+  --war-red: #8d392b;
+}
+.table-kingdoms.war-board { --flag:#404943; --flag-light:#a79a7b; border-color:#8a714a; background:#27221d; border-radius:6px; }
+.war-board .table-bar {
+  background:linear-gradient(100deg,#633527,#352921 60%,#21241e);
+  border-bottom:1px solid #b9955e;
+  padding:9px 15px;
+}
+.war-board .arena {
+  display:grid; grid-template:"top" auto "middle" minmax(150px,1fr) "bottom" auto / minmax(0,1fr);
+  position:relative; min-height:365px; padding:14px clamp(8px,1.6vw,20px); gap:8px;
+  background:linear-gradient(180deg,#281f18a6,transparent 28%,transparent 72%,#2a1d15b8),
+    url("/assets/war-map.webp") center center / cover, #837452;
+  box-shadow:inset 0 0 0 3px #5b4632,inset 0 0 0 4px #d7b67a9c,inset 0 0 40px #22170d91;
+}
+.war-board .felt-orbit { display:none; }
+.war-board .seat-row { display:flex; gap:8px; justify-content:center; min-width:0; align-items:start; }
+.war-board .top-lane { grid-area:top; }
+.war-board .bottom-lane { grid-area:bottom; flex-direction:row-reverse; align-items:end; }
+.war-board .arena .war-seat {
+  position:relative; inset:auto; transform:none; width:auto; flex:0 1 178px; max-width:none;
+  display:grid; grid-template-columns:30px minmax(0,1fr); align-items:stretch;
+  padding:0; gap:0; min-height:68px; overflow:visible;
+  color:#fbefd5; background:linear-gradient(135deg,#302921f5,#242520f5);
+  border:1px solid #9c805a; border-radius:3px;
+  box-shadow:0 4px 7px #17100866,inset 0 1px #e5c99a25;
+}
+.war-seat[data-faction="魏"], .general-card[data-faction="魏"], .war-draft[data-faction="魏"] { --flag:#294558; --flag-light:#a9c3cc; }
+.war-seat[data-faction="蜀"], .general-card[data-faction="蜀"], .war-draft[data-faction="蜀"] { --flag:#773d2d; --flag-light:#e7b58c; }
+.war-seat[data-faction="吴"], .general-card[data-faction="吴"], .war-draft[data-faction="吴"] { --flag:#385749; --flag-light:#b9cc9b; }
+.war-seat[data-faction="群"], .general-card[data-faction="群"], .war-draft[data-faction="群"] { --flag:#57465b; --flag-light:#ccb1c9; }
+.war-seat[data-faction="神"], .general-card[data-faction="神"], .war-draft[data-faction="神"] { --flag:#785d30; --flag-light:#eed599; }
+.war-standard {
+  align-self:stretch; min-height:100%; display:grid; place-items:start center; padding-top:9px;
+  margin:-2px 0 -5px 3px; color:#fff0c9; text-shadow:0 1px 3px #171614;
+  clip-path:polygon(0 0,100% 0,100% 100%,50% 93%,0 100%);
+  font:700 18px/1 var(--serif); border-inline:1px solid var(--flag-light);
+  background:linear-gradient(180deg,#16110c64,#16110c00 50%,#18120c55),var(--flag);
+  box-shadow:inset 2px 0 #baa47672,inset -2px 0 #baa47672;
+}
+.war-soldier { display:grid; gap:3px; align-content:center; min-width:0; padding:7px; }
+.war-seat-title { display:flex; flex-wrap:wrap; align-items:center; gap:3px 5px; min-width:0; }
+.war-seat-title strong { color:#ffedcc; font:650 16px/1.15 var(--serif); overflow-wrap:anywhere; }
+.war-tag { background:#8e5437; color:#fff0cd; padding:2px 4px; font:600 9px/1.15 sans-serif; border-radius:2px; }
+.war-subtitle, .war-seat .seat-gear, .war-linked { font-size:11px; color:#d1c2a9; line-height:1.35; overflow-wrap:anywhere; }
+.war-seat .seat-gear { grid-column:1/-1; white-space:normal; }
+.war-linked { color:#ebca8b; }
+.war-vitals { display:flex; align-items:center; justify-content:space-between; gap:3px; }
+.war-vital { display:flex; align-items:center; flex-wrap:wrap; gap:2px; color:#dbd2b8; font:10px/1.3 system-ui,sans-serif; }
+.war-vital i { width:5px; height:8px; border:1px solid #91b88979; border-radius:2px 1px 2px 1px; transform:skewX(-10deg); }
+.war-vital i.full { background:linear-gradient(#c2d59d,#7e9f6b); border-color:#a9be91; }
+.war-vital span { margin-left:2px; font-variant-numeric:tabular-nums; }
+.war-hand-count { color:#e6d8b6; display:flex; align-items:center; gap:3px; white-space:nowrap; font:11px/1.3 system-ui,sans-serif; }
+.war-hand-count::before { content:""; width:6px; height:8px; display:inline-block; border:1px solid #c6aa7a; border-radius:1px; transform:rotate(-8deg); box-shadow:-2px -1px #6f5c43; }
+.war-board .arena .war-seat.current { border-color:#f6ca72; box-shadow:0 0 0 2px #f1c27360,0 4px 10px #38240889; }
+.war-board .arena .war-seat.my-seat:not(.current) { border-color:#a8c3a2; }
+.war-board .arena .war-seat.out { opacity:.8; filter:saturate(.35); }
+.war-command.table-center {
+  grid-area:middle; position:static; width:min(82%,450px); transform:none; inset:auto;
+  align-self:center; justify-self:center; padding:9px 0; isolation:isolate;
+}
+.war-dispatch {
+  position:relative; display:grid; justify-items:center; gap:4px; min-width:min(220px,100%); max-width:100%;
+  padding:12px 26px; color:var(--war-writing); background:linear-gradient(105deg,#d6be8ff5,#f3e4bfef 36%,#ecdbb5ed 73%,#d4bb8ef2);
+  border-block:2px solid #6a4b2e; border-inline:4px double #8d6740;
+  box-shadow:0 4px 14px #241a0c6b,inset 0 0 0 3px #b1966a99;
+}
+.war-dispatch-meta { display:flex; align-items:center; flex-wrap:wrap; justify-content:center; gap:4px 7px; color:#644d31; font:600 10px/1.25 system-ui,sans-serif; }
+.war-dispatch-meta span+span { padding-left:7px; border-left:1px solid #997f5b; }
+.war-command .war-dispatch h2 { color:#4d261d; font:700 clamp(23px,2.8vw,36px)/1.13 var(--serif); letter-spacing:.08em; }
+.war-command .war-context { color:#463525; font-size:12px; line-height:1.4; }
+.war-arrow { color:#8f3225; }
+.war-signal { padding:2px 7px; color:#fff4d3; background:#853f30; border-radius:1px; font-size:10px; }
+.war-command .table-choices span { border-color:#8a6840; color:#352919; }
+.war-orders { display:flex; flex-wrap:wrap; justify-content:center; gap:5px; margin-top:3px; }
+.war-orders .button { min-height:34px; padding:5px 9px; color:#43301f; background:#ecdcba; border:1px solid #86694c; }
+.war-orders .button.primary { background:#553d28; color:#ffebc4; }
+.war-orders .button.danger { color:#782d25; background:#ecd0ab; }
+.war-score { display:flex; gap:12px; border-top:1px solid #a78b5e; padding-top:5px; margin-top:2px; }
+.war-score > div { display:flex; gap:4px; align-items:baseline; font-size:10px; }
+.war-score strong { font:700 20px/1 Georgia,serif; }
+.war-score > div:first-child { color:#7b3025; }
+.war-score > div:last-child { color:#304d62; }
+.war-board .turn-strip { background:#322921; color:#e3cfaa; }
+.war-board .turn-strip.yours { background:#743f2e; color:#fff1d7; }
+.war-board .arena.played .war-dispatch { animation:order-arrives .36s ease-out; }
+@keyframes order-arrives { from {transform:translateY(-6px) rotate(-1deg); opacity:.55;} to {transform:none; opacity:1;} }
+
+#app[data-kind="kingdoms"] .hand-deck { background:linear-gradient(160deg,#352b22,#25251f 72%); border-color:#8e754f; border-radius:6px; }
+.war-hand-scroll { min-width:0; }
+.war-hand-label { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px; margin:12px 0 7px; color:#e2cba2; font-size:12px; }
+.war-hand-label small { font-size:11px; color:#c7b99f; }
+.war-hand-scroll .war-rack { display:flex; align-items:stretch; flex-wrap:wrap; gap:8px; padding:4px 2px 8px; }
+.war-rack .war-card {
+  --ink:#923f31; width:clamp(61px,7.1vw,92px); aspect-ratio:.67; padding:0; display:flex; align-items:stretch;
+  border-radius:4px; border:2px solid #d9c29a; background-color:#342a23;
+  box-shadow:0 2px 5px #100e0bc7; isolation:isolate; transition:transform .16s ease-out,box-shadow .16s ease-out;
+}
+.war-rack .war-card.trick { --ink:#3c6058; }
+.war-rack .war-card.equipment { --ink:#5e5367; }
+.war-rack .war-card.playable { border-color:#deb979; }
+.war-rack .war-card.playable::after { width:7px; height:7px; background:#ffe098; border:1px solid #714c22; border-radius:0; transform:rotate(45deg); }
+.war-rack .war-card:hover, .war-rack .war-card[aria-expanded="true"] { transform:translateY(-3px); }
+.war-rack .war-card:focus-visible, .war-rack .war-card[aria-expanded="true"] { outline:2px solid #f5c573; outline-offset:2px; }
+.war-rack .war-illustration { inset:0; border-radius:0; background:var(--card-illustration) center 34% / cover; }
+.war-card .war-glyph { align-self:flex-start; margin:17% auto; opacity:.85; font:700 clamp(28px,3.5vw,42px) var(--serif); color:#dfbd7c; }
+.war-card-caption {
+  position:absolute; bottom:0; inset-inline:0; display:grid; gap:2px; padding:13px 3px 5px; color:#fff0cb;
+  background:linear-gradient(transparent,#191710e6 35%,#171510fa); border-bottom:3px solid var(--ink);
+}
+.war-card-caption strong { grid-row:auto; font:700 clamp(12px,1.2vw,17px)/1.15 var(--serif); }
+.war-card-caption small { color:#d9c5a1; font:500 9px/1 system-ui,sans-serif; }
+.war-card .war-stamp { color:#392b21; background:#f3dfb4; border-radius:1px; box-shadow:0 1px 2px #21140870; }
+.war-card .war-stamp.red { color:#9b322a; }
+.war-card .war-count { inset:auto 2px 31%; background:#191710dd; padding:2px; }
+.war-hand-scroll .card-guide:not([hidden]) { border-left:3px solid #cc9e60; background:#211f1a; padding:10px 12px; }
+#app[data-kind="kingdoms"] .general-rail { grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); }
+#app[data-kind="kingdoms"] .general-card {
+  grid-template-columns:38px minmax(0,1fr); gap:9px; align-items:start; padding:10px 12px;
+  border-radius:3px; border-color:#9c8257; background:
+    linear-gradient(90deg,#24231ffa 10%,#28251fe8 55%,#2c251cc4),url("/assets/war-standard.webp") right 42% / cover;
+}
+#app[data-kind="kingdoms"] .general-card .general-seal { width:38px; height:42px; background:var(--flag,#5a4a36); border:1px solid var(--flag-light,#b8a077); border-radius:1px; color:#fbe4bf; font:700 22px/1 var(--serif); }
+.war-skill { margin-top:3px; }
+.war-skill summary { font-size:12px; color:#e0c99e; cursor:pointer; }
+.war-skill p { color:#e7dcc6; line-height:1.55; }
+#app[data-kind="kingdoms"] .draft-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); gap:8px; }
+.draft-card.war-draft {
+  display:flex; flex-direction:column; align-items:stretch; overflow:hidden; gap:5px; border-radius:3px;
+  background:#292620; border-color:var(--flag-light,#aa9169); padding:0 8px 8px;
+}
+.war-draft-banner { display:flex; min-height:70px; align-items:flex-end; gap:5px; padding:9px; margin:0 -8px 3px;
+  background:linear-gradient(0deg,#191a16e8,transparent 64%),linear-gradient(95deg,var(--flag,#5e513c),transparent 78%),
+    url("/assets/war-standard.webp") 67% 37% / cover; border-bottom:1px solid #967b50; }
+.war-draft-banner .draft-letter { position:static; font:600 12px/1.2 var(--serif); opacity:1; border:1px solid #d8c08d; padding:3px; color:#ffe7b9; background:#26261fbd; }
+.war-draft-banner h3 { margin:0; text-shadow:0 1px 3px #19120c; }
+.draft-card.war-draft .button { margin-top:auto; }
+#app[data-kind="kingdoms"] .war-reports { background:linear-gradient(120deg,#372e23,#26251f); border-color:#856e4d; }
+.war-feed { list-style:none; padding:0; }
+.war-feed li { display:grid; grid-template-columns:10px minmax(0,1fr); align-items:start; gap:8px; position:relative; padding:0 0 10px; border:0; }
+.war-feed li::before { content:""; grid-column:1; margin:6px auto 0; width:6px; height:6px; transform:rotate(45deg); border:1px solid #987e59; background:#514833; }
+.war-feed li:first-child::before { background:#dfa969; border-color:#edc795; }
+.war-feed li:not(:last-child)::after { content:""; position:absolute; top:15px; bottom:0; left:4.5px; width:1px; background:#8b79584a; }
+.war-report-body { min-width:0; color:#e1d5bc; line-height:1.5; overflow-wrap:anywhere; }
+.war-report-body strong { display:inline; color:#f0c88f; margin-right:5px; }
+.war-report-body small { color:#c6b79e; }
+@media (max-width:760px) {
+  .war-board .arena { min-height:0; grid-template-rows:auto minmax(105px,auto) auto; padding:8px; gap:5px; }
+  .war-board .seat-row { gap:4px; }
+  .war-board .arena .war-seat { min-height:52px; grid-template-columns:18px minmax(0,1fr); }
+  .war-standard { font-size:13px; margin-left:1px; padding-top:6px; }
+  .war-soldier { padding:5px; gap:2px; }
+  .war-seat-title strong { font-size:13px; }
+  .war-subtitle, .war-linked, .war-seat .seat-gear { font-size:10px; }
+  .war-command.table-center { width:min(90%,360px); padding:6px 0; }
+  .war-dispatch { padding:8px 14px; min-width:min(180px,100%); }
+  .war-command .war-dispatch h2 { font-size:23px; }
+  .war-hand-scroll .war-rack { gap:6px; }
+  .war-rack .war-card { width:clamp(52px,14vw,70px); }
+}
+@media (max-width:500px) {
+  .war-board:is([data-capacity="5"],[data-capacity="6"],[data-capacity="7"],[data-capacity="8"]) .seat-row {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  .war-board .seat-row.bottom-lane { direction:rtl; }
+  .war-board .bottom-lane .war-seat { direction:ltr; }
+  .war-board .arena .war-seat { width:100%; }
+  .war-vitals { flex-wrap:wrap; }
+}
+@media (min-width:360px) and (max-width:500px) {
+  .war-board:is([data-capacity="5"],[data-capacity="6"]) .seat-row.seats-3 {
+    grid-template-columns:repeat(3,minmax(0,1fr));
+  }
+}
+@media (prefers-reduced-motion:reduce) {
+  .war-board .arena.played .war-dispatch { animation:none; }
+  .war-rack .war-card { transition:none; }
+}

@@ -1,6 +1,8 @@
 """Local integration tests for the browser and bot HTTP interfaces."""
 
 import asyncio
+import base64
+import hashlib
 import io
 import json
 import random
@@ -141,7 +143,15 @@ class RoomHttpTest(unittest.IsolatedAsyncioTestCase):
         site = root / "web"
         (site / "assets").mkdir(parents=True)
         (site / "invite.html").write_text("<title>Invite required</title>", encoding="utf-8")
-        (site / "index.html").write_text("<title>Game room</title>", encoding="utf-8")
+        self.style_block = "body { color: #172638 }"
+        self.script_block = "document.documentElement.dataset.ready='1';"
+        (site / "index.html").write_text(
+            '<html data-room-path="__ROOM_PATH__"><title>Game room</title>'
+            f'<style id="room-critical">{self.style_block}</style>'
+            f'<script id="room-bootstrap">{self.script_block}</script></html>', encoding="utf-8",
+        )
+        (site / "assets" / "probe.css").write_text(self.style_block, encoding="utf-8")
+        (site / "room-worker.js").write_text("self.addEventListener('fetch', () => {});", encoding="utf-8")
         self.public = None
         await self.restart_public(listener)
 
@@ -236,6 +246,68 @@ class RoomHttpTest(unittest.IsolatedAsyncioTestCase):
         ) as response:
             self.assertEqual(response.status, 200, await response.text())
             return (await response.json())["ok"]
+
+    async def test_browser_invitation_returns_canonical_room_without_redirect(self):
+        browser = self.browser()
+        navigation = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+        link = await self.open()
+        async with browser.get(link, headers=navigation, allow_redirects=False) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.content_type, "text/html")
+            self.assertNotIn("Location", response.headers)
+            room = response.headers["Content-Location"]
+            self.assertRegex(room, r"^/r/[a-f0-9]{16}/$")
+            self.assertEqual(response.headers["Vary"], "Accept")
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            policy = response.headers["Content-Security-Policy"]
+            for directive, block in (("style-src", self.style_block), ("script-src", self.script_block)):
+                digest = base64.b64encode(hashlib.sha256(block.encode()).digest()).decode()
+                self.assertIn(f"{directive} 'self' 'sha256-{digest}'", policy)
+            self.assertNotIn("unsafe-inline", policy)
+            cookie = response.cookies[f"seat_{room.split('/')[2]}"]
+            self.assertTrue(cookie["secure"])
+            self.assertTrue(cookie["httponly"])
+            self.assertEqual(cookie["samesite"], "Lax")
+            self.assertEqual(cookie["path"], "/")
+            page = await response.text()
+            self.assertIn(f'data-room-path="{room}"', page)
+            self.assertNotIn("__ROOM_PATH__", page)
+            self.assertNotIn(urlsplit(link).path.removeprefix("/i/"), page)
+
+        async with browser.get(self.origin + room, headers=navigation) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers["Content-Location"], room)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertEqual(await response.text(), page)
+        await self.state(browser, room)
+        async with browser.get(link, headers={"Accept": "text/html;q=0.0, */*"}, allow_redirects=False) as response:
+            self.assertEqual(response.status, 303)
+            self.assertEqual(response.headers["Location"], room)
+        visitor = self.browser()
+        for path, status in (("/i/invalid-invite", 404), (room, 403)):
+            async with visitor.get(self.origin + path, headers=navigation) as response:
+                self.assertEqual(response.status, status)
+                self.assertEqual(response.content_type, "text/html")
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                self.assertIn("原群", await response.text())
+        async with visitor.get(f"{self.origin}{room}state", headers=navigation) as response:
+            self.assertEqual(response.status, 403)
+            self.assertEqual(response.content_type, "application/json")
+            self.assertTrue((await response.json())["room_error"])
+
+    async def test_static_files_and_root_scoped_worker_revalidate(self):
+        browser = self.browser()
+        for path, media in (("/assets/probe.css", "text/css"), ("/room-worker.js", "application/javascript")):
+            async with browser.get(self.origin + path) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.content_type, media)
+                self.assertEqual(response.headers["Cache-Control"], "no-cache")
+                self.assertNotIn("Set-Cookie", response.headers)
+                etag = response.headers["ETag"]
+                await response.read()
+            async with browser.get(self.origin + path, headers={"If-None-Match": etag}) as response:
+                self.assertEqual(response.status, 304)
+                self.assertEqual(response.headers["Cache-Control"], "no-cache")
 
     async def test_invitation_required_bearer_and_origin(self):
         client = self.browser()
@@ -360,6 +432,41 @@ class RoomHttpTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.mark(item["room_id"], "sent"))
         self.assertEqual(await self.pending(), [])
         self.assertNotEqual(await self.open(self.WECHAT), link)
+
+    async def test_landlord_three_private_seats_through_settlement(self):
+        link = await self.open(self.WECHAT | {"kind": "landlord"})
+        host, room, _ = await self.invite(link)
+        waiting = await self.action(host, room, "join", "桌主")
+        self.assertEqual(waiting["settings"]["capacity"], 3)
+        clients = {waiting["mine"]: host}
+        for name in ("东家", "西家"):
+            guest, _, _ = await self.invite(link)
+            pending = await self.action(guest, room, "join", name)
+            await self.action(host, room, "approve", pending["mine"])
+            clients[pending["mine"]] = guest
+        watcher, _, _ = await self.invite(link)
+        await self.action(watcher, room, "join", "旁观者", status=400)
+        current = await self.action(host, room, "start")
+        self.assertEqual(len(current["game"]["hand"]), 17)
+        public = (await self.state(watcher, room))["game"]
+        self.assertEqual((public["hand"], public["bottom"], public["hint"]), ([], [], []))
+        await self.action(watcher, room, "bid", 3, status=403)
+        current = await self.action(clients[current["game"]["turn"]], room, "bid", 3)
+        await self.restart_public()
+        self.assertEqual((await self.state(watcher, room))["game"]["bottom"], current["game"]["bottom"])
+        for _ in range(160):
+            client = clients[current["game"]["turn"]]
+            actor = await self.state(client, room)
+            hint = actor["game"]["hint"]
+            current = await self.action(client, room, "play" if hint else "pass", hint or None,
+                                        revision=actor["revision"])
+            if current["phase"] == "finished":
+                break
+        self.assertEqual(current["phase"], "finished")
+        item, = await self.pending()
+        self.assertEqual(item["group_id"], self.WECHAT["group"])
+        self.assertIn("斗地主结算", item["text"])
+        self.assertNotRegex(item["text"], r"p[a-f0-9]{16}")
 
     async def test_host_can_close_a_stalled_game_without_settlement(self):
         link = await self.open(self.WECHAT)

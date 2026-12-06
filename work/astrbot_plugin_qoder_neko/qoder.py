@@ -15,6 +15,7 @@ from .reply_timing import timed_stage, timing_stage
 BASE_URL = "https://api.qoder.com.cn/api/v1/cloud"
 DEFAULT_MODEL = {"id": "dfmodel", "effort": "max", "context_window": 1_000_000}
 TURN_TIMEOUT = 90
+EVENT_CURSOR_RETRY_DELAYS = (0.25, 0.5, 1.0, 2.0, 4.0)
 SKILL_PATH = Path(__file__).parent / "skills" / "neko-qq" / "SKILL.md"
 WEB_TOOL_NAMES = ["WebSearch", "ImageSearch", "WebFetch"]
 
@@ -47,9 +48,46 @@ GENERATED_IMAGE_HOST_PREFIXES = ("aigc-image.", "miaobi-lite.")
 
 
 class QoderError(RuntimeError):
-    def __init__(self, message: str, status: int | None = None):
+    def __init__(self, message: str, status: int | None = None, *, chat_message: str | None = None):
         super().__init__(message)
         self.status = status
+        self._chat_message = chat_message
+
+    def chat_reply(self) -> str:
+        status = self.status
+        if status is None:
+            return self._chat_message or str(self)
+        if status in {401, 403}:
+            template = "Qoder 接口拒绝访问（HTTP {status}），请让管理员检查授权。"
+        elif status == 429:
+            template = "Qoder 接口暂时限流（HTTP {status}），稍后再试吧。"
+        elif status in {408, 504}:
+            template = "Qoder 接口请求超时（HTTP {status}），稍后再试吧。"
+        elif 500 <= status < 600:
+            template = "Qoder 服务端返回了错误（HTTP {status}），稍后再试吧。"
+        else:
+            template = "Qoder 接口未能完成请求（HTTP {status}），请让管理员查看日志。"
+        return si_reply(template, status=status)
+
+
+class EventCursorNotFound(QoderError):
+    """The events reader could not yet resolve the requested event ID."""
+
+
+def _is_missing_cursor(payload: bytes, cursor: str) -> bool:
+    try:
+        body = json.loads(payload)
+    except (ValueError, UnicodeError):
+        return False
+    if not isinstance(body, dict):
+        return False
+    error = body.get("error", body)
+    if not isinstance(error, dict) or error.get("type") != "not_found_error":
+        return False
+    message = error.get("message")
+    return isinstance(message, str) and message.rstrip(".") in (
+        f"Event '{cursor}' was not found", f'Event "{cursor}" was not found',
+    )
 
 
 def load_persona(*, profile_only: bool = False) -> str:
@@ -92,7 +130,10 @@ def access_token() -> str:
             if token:
                 break
     if not token or "\r" in token or "\n" in token:
-        raise QoderError(si_reply("请检查 Windows 环境变量 QODER_ACCESS_TOKEN。"))
+        raise QoderError(
+            "请检查 AstrBot 进程的环境变量 QODER_ACCESS_TOKEN。",
+            chat_message=si_reply("Qoder 的访问凭据缺失或格式不正确，请让管理员检查。"),
+        )
     return token
 
 
@@ -181,10 +222,24 @@ class QoderClient:
                 if not 200 <= response.status < 300:
                     request_id = response.headers.get("x-request-id", "")
                     suffix = f"，请求 ID {request_id}" if re.fullmatch(r"[\w-]{1,100}", request_id) else ""
-                    raise QoderError(si_reply("Qoder {method} 请求返回 HTTP {status}{suffix}。", method=method, status=response.status, suffix=suffix), response.status)
+                    error_type = QoderError
+                    cursor = (params or {}).get("after_id")
+                    if (response.status == 404 and method == "GET" and path.endswith("/events")
+                            and cursor and _is_missing_cursor(await response.read(), cursor)):
+                        error_type = EventCursorNotFound
+                    message = si_reply("Qoder {method} 请求返回 HTTP {status}{suffix}。",
+                                       method=method, status=response.status, suffix=suffix)
+                    raise error_type(message, response.status)
                 payload = await response.read()
         except (aiohttp.ClientError, TimeoutError) as exc:
-            raise QoderError(si_reply("连接 Qoder 失败（{name}）。", name=type(exc).__name__)) from None
+            template = (
+                "Qoder 接口请求超时，稍后再试吧。" if isinstance(exc, TimeoutError)
+                else "和 Qoder 通信失败，稍后再试吧。"
+            )
+            raise QoderError(
+                f"Qoder {method} 接口通信失败（{type(exc).__name__}）。",
+                chat_message=si_reply(template),
+            ) from None
         try:
             result = json.loads(payload) if payload else {}
         except (ValueError, UnicodeError):
@@ -344,6 +399,19 @@ class QoderClient:
         except QoderError:
             pass  # The next turn checks whether Qoder is idle before sending.
 
+    async def _events_after(self, path: str, cursor: str) -> dict:
+        # A successful write can precede the event being visible to the read endpoint.
+        params = {"order": "asc", "limit": 100, "after_id": cursor}
+        delays = iter(EVENT_CURSOR_RETRY_DELAYS)
+        while True:
+            try:
+                return await self.request("GET", path + "/events", params=params)
+            except EventCursorNotFound:
+                delay = next(delays, None)
+                if delay is None:
+                    raise
+                await asyncio.sleep(delay)
+
     @timed_stage("Qoder模型与工具等待")
     async def wait_for_reply(
         self, path: str, cursor: str, *, image_artifact: bool = False, require_image_lookup: bool = False,
@@ -355,9 +423,7 @@ class QoderClient:
         lookup_succeeded = False
         candidates: dict[str, str] = {}
         while True:
-            result = await self.request("GET", path + "/events", params={
-                "order": "asc", "limit": 100, "after_id": cursor,
-            })
+            result = await self._events_after(path, cursor)
             events = result.get("data")
             if not isinstance(events, list):
                 raise QoderError(si_reply("Qoder 响应缺少事件列表。"))

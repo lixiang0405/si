@@ -1,6 +1,6 @@
 # 祀
 
-祀是一个基于 AstrBot 的中文群聊机器人。它在 QQ 和微信里接话、认图、收发文件，按群分别记住梗和外号，也能定时提醒群友。发 `/德州 开桌`、`/川麻 开桌` 或 `/三国杀 开桌`，群友就能在手机浏览器里共用一桌。群反馈可经绑定管理员批准，交给 Codex 修改源码，再由管理员确认发布。
+祀是一个基于 AstrBot 的中文群聊机器人。它在 QQ 和微信里接话、认图、收发文件，按群分别记住梗和外号，也能定时提醒群友。发 `/德州 开桌`、`/川麻 开桌` 或 `/三国杀 开桌`，也可以发 `/斗地主 开桌`，群友就能在手机浏览器里共用一桌。群反馈可经绑定管理员批准，交给 Codex 修改源码，再由管理员确认发布。
 
 这份手册对应 **Ubuntu 24.04 LTS、amd64、systemd**，适用于从空机开始搭建。准备自己的域名、Qoder 登录令牌、QQ 和微信账号。反馈自动修复另需能登录并使用模型的 Codex 账号。日常运行的参考机器为 4 核、4 GB 内存、60 GB 系统盘。首次 Rust 编译与媒体缓存需要额外的磁盘空间。
 
@@ -61,6 +61,26 @@ sudo python3 -c 'import json; print(json.load(open("/srv/siqq/config/webui.json"
 
 用另一个 QQ 私聊机器人发送「请只回复 QQ123」，再在测试群用 QQ 的 @ 功能选中机器人进行第二次测试。若要限制机器人参加的群，在 AstrBot 的平台设置中填写自己的会话白名单，并把管理员私聊会话也列入其中。
 
+### 可选的 QQ 掉线协助
+
+在机器人与管理员的微信私聊可用后，可安装本机 QQ 恢复桥。它通过受限 Unix 套接字读登录状态和刷新二维码，NapCat WebUI 继续只监听本机。
+
+```bash
+sudo apt-get install -y python3-qrcode
+sudo bash deploy/install-qq-recovery.sh
+systemctl is-active sibot-qq-private-login.socket
+```
+
+在祀插件设置中打开 `enable_qq_wechat_relogin`，核对 `qq_relogin_qq_platform` 和 `qq_relogin_wechat_platform`。先按第 4 节绑定微信私聊的管理员。QQ 要求重新登录时，祀将登录码发到该绑定私聊。在同一个私聊发「二维码」可以请求刷新。QQ 要求扫码或设备验证时，按手机提示完成。
+
+也可以启用随机发送测试。机器人在线时，每轮随机等待 10 到 30 分钟，再向自己的 QQ 私聊发一条「在吗」。QQ 离线时跳过本轮。发送回执可用于排查收发故障。
+
+```bash
+sudo systemctl enable --now sibot-qq-keepalive.timer
+systemctl list-timers sibot-qq-keepalive.timer
+sudo journalctl -u sibot-qq-keepalive.service -n 20
+```
+
 ## 3. 用 WeChat Native 接入个人微信
 
 ```bash
@@ -105,6 +125,8 @@ sudo -u sibot -H /srv/sibot/venv/bin/python /srv/sibot/deploy/pair.py
 
 微信本地语音转写为可选项。安装 `sherpa-onnx==1.13.8`、`numpy`，从上游 SenseVoice int8 模型包取出 `model.int8.onnx` 和 `tokens.txt`，放在 `/srv/sibot/work/astrbot-instance/data/plugin_data/astrbot_plugin_qoder_neko/sensevoice/` 并允许 `sibot` 读取，再打开 `enable_wechat_local_stt`。使用此包时 SHA-256 应为 `7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e`。[语音模型包](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2)
 
+如果希望在微信掉线时由祀在绑定的 QQ 私聊发码，先绑定 QQ 管理员，再开启 `enable_wechat_qq_relogin`。填入两端平台 ID，并将 `wechat_relogin_token_file` 指向本机的 `/srv/sibot/state/secrets/wechat-api`。QQ 管理员可以在该私聊发「二维码」请求刷新。
+
 ## 5. 启用 Codex 反馈修复与发布
 
 ```bash
@@ -126,6 +148,8 @@ sudo systemctl status sibot-deploy --no-pager
 在测试群发 `/反馈 一句话说明问题`。在绑定管理员的私聊发 `/反馈 查看 编号`、`/反馈 批准 编号`。可用 `/反馈 模型 编号 模型ID 档位` 选择修复模型。修完看结果，追加要求用 `/反馈 继续 编号 具体要求`，验收用 `/反馈 完成 编号`，最后发一次 `/反馈 部署`，用 `/反馈 部署状态` 看结果。完整发布验收包含微信账号在线检查，涉及小游戏时还检查部署者配置的公网域名。
 
 机器人通过本机 Unix socket `/run/sibot-deploy/control.sock` 提交已批准的批次编号。独立的 root 服务执行备份、切换、健康检查及失败回滚。保持 `/srv/sibot/outputs`、虚拟环境和系统服务文件由 root 管理，反馈工作目录按需授予 `sibot` 写权限。
+
+若此主机已有可用的本机 Responses 网关，还可把插件的 `codex_executable` 设为 `/srv/sibot/bin/codex-bot-gateway`。包装器默认连接 `127.0.0.1:8317`，从 `/etc/sibot-codex-client/api.key` 读取该网关的密钥。按网关自身的文档单独安装服务，密钥由部署者提供并仅授予机器人服务读权限。
 
 ## 6. 验收、排障和备份
 

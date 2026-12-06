@@ -49,6 +49,22 @@ class DeploymentTest(unittest.TestCase):
         with sqlite3.connect(self.runtime / "rooms.sqlite3") as db:
             return db.execute("SELECT value FROM saved").fetchone()[0]
 
+    def test_release_and_rollback_restart_the_previously_active_https_dependency(self):
+        service = deploy.SystemdService(self.live)
+        for prior in ("active", "inactive"):
+            with self.subTest(prior=prior), patch.object(service, "command") as command:
+                command.side_effect = lambda *args, unit=deploy.SERVICE: (
+                    f"WorkingDirectory={self.live}\nActiveState=active\nRequiredBy={deploy.HTTPS_SERVICE}"
+                    if args[0] == "show" and unit == deploy.SERVICE else prior
+                )
+                service.preflight()
+                service.start()
+                service.start()
+                units = [call.kwargs.get("unit", deploy.SERVICE) for call in command.call_args_list
+                         if call.args[0] == "start"]
+                expected = [deploy.SERVICE, deploy.HTTPS_SERVICE] if prior == "active" else [deploy.SERVICE]
+                self.assertEqual(units, expected * 2)
+
     def test_success_preserves_runtime_and_backs_up_old_payload(self):
         checks = []
         deploy.switch_release(self.candidate, self.live, self.record, self.service, checks.append)

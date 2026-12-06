@@ -16,6 +16,8 @@ from .reply_timing import timed_stage, timing_stage
 
 
 ALIAS_CACHE_MESSAGES = 100
+TIME_QUESTION_TTL = 300
+MEMBER_SCOPE = "platform_id = ? AND group_id = ? AND self_id = ? AND creator_id = ?"
 LATEST_ALIAS_QUESTION = """
     SELECT * FROM reminder_alias_questions
     WHERE platform_id = ? AND group_id = ? AND self_id = ? AND creator_id = ?
@@ -115,8 +117,29 @@ class ReminderStore:
                 CREATE INDEX IF NOT EXISTS reminder_alias_questions_owner
                     ON reminder_alias_questions (platform_id, group_id, self_id, creator_id, alias)
                     WHERE answer_event_id = '';
+                CREATE TABLE IF NOT EXISTS reminder_time_questions (
+                    platform_id TEXT NOT NULL,
+                    group_id TEXT NOT NULL,
+                    self_id TEXT NOT NULL,
+                    creator_id TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    requested_at REAL NOT NULL,
+                    personal_birthday INTEGER NOT NULL,
+                    payload TEXT NOT NULL,
+                    PRIMARY KEY (platform_id, group_id, self_id, creator_id, event_id)
+                );
+                CREATE TABLE IF NOT EXISTS reminder_birthday_clocks (
+                    platform_id TEXT NOT NULL,
+                    group_id TEXT NOT NULL,
+                    self_id TEXT NOT NULL,
+                    creator_id TEXT NOT NULL,
+                    hour INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 23),
+                    minute INTEGER NOT NULL CHECK (minute BETWEEN 0 AND 59),
+                    PRIMARY KEY (platform_id, group_id, self_id, creator_id)
+                );
                 """
             )
+            db.execute("DELETE FROM reminder_time_questions WHERE requested_at <= ?", (time.time() - TIME_QUESTION_TTL,))
             columns = {column["name"] for column in db.execute("PRAGMA table_info(reminders)")}
             if "dispatch_started" not in columns:
                 db.execute("ALTER TABLE reminders ADD COLUMN dispatch_started INTEGER NOT NULL DEFAULT 1")
@@ -173,7 +196,74 @@ class ReminderStore:
                     WHERE platform_id = :platform_id AND group_id = :group_id AND self_id = :self_id
                         AND event_id = :event_id AND answer_event_id = ''""", values,
             )
+            self._clear_time_question(db, (platform_id, group_id, self_id, creator_id), event_id)
             return row, created
+
+    def ask_time(self, scope: tuple[str, str, str, str], event_id: str, payload: str, *, birthday: bool, now: float) -> bool:
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute(
+                f"""SELECT 1 FROM reminders WHERE {MEMBER_SCOPE} AND event_id = ?
+                    UNION ALL SELECT 1 FROM reminder_alias_questions WHERE {MEMBER_SCOPE} AND event_id = ? LIMIT 1""",
+                (*scope, event_id, *scope, event_id),
+            ).fetchone():
+                return False
+            db.execute("DELETE FROM reminder_time_questions WHERE requested_at <= ?", (now - TIME_QUESTION_TTL,))
+            if not birthday:
+                db.execute(
+                    f"DELETE FROM reminder_time_questions WHERE {MEMBER_SCOPE} AND personal_birthday = 0 AND event_id <> ?",
+                    (*scope, event_id),
+                )
+            db.execute(
+                """INSERT INTO reminder_time_questions VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (platform_id, group_id, self_id, creator_id, event_id) DO NOTHING""",
+                (*scope, event_id, now, int(birthday), payload),
+            )
+            return True
+
+    def time_questions(self, scope: tuple[str, str, str, str], now: float, *, birthdays: bool) -> list[dict]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                f"""SELECT event_id, requested_at, payload FROM reminder_time_questions
+                    WHERE {MEMBER_SCOPE} AND requested_at > ? AND (? = 0 OR personal_birthday = 1)
+                    ORDER BY requested_at DESC, rowid DESC""",
+                (*scope, now - TIME_QUESTION_TTL, int(birthdays)),
+            )
+            return [dict(row) for row in rows]
+
+    @staticmethod
+    def _clear_time_question(db: sqlite3.Connection, scope: tuple[str, str, str, str], event_id: str) -> None:
+        db.execute(f"DELETE FROM reminder_time_questions WHERE {MEMBER_SCOPE} AND event_id = ?", (*scope, event_id))
+
+    def discard_time_question(self, scope: tuple[str, str, str, str], event_id: str) -> None:
+        with closing(self._connect()) as db, db:
+            self._clear_time_question(db, scope, event_id)
+
+    def has_recent_birthday(self, scope: tuple[str, str, str, str], now: float) -> bool:
+        with closing(self._connect()) as db:
+            return db.execute(
+                f"""SELECT 1 FROM reminder_time_questions
+                    WHERE {MEMBER_SCOPE} AND personal_birthday = 1 AND requested_at > ?
+                    UNION ALL SELECT 1 FROM reminders
+                    WHERE {MEMBER_SCOPE} AND target_id = creator_id AND text LIKE '%生日'
+                        AND status IN ('pending', 'sending', 'completed') AND created_at > ?
+                    LIMIT 1""",
+                (*scope, now - TIME_QUESTION_TTL, *scope, now - TIME_QUESTION_TTL),
+            ).fetchone() is not None
+
+    def birthday_clock(self, scope: tuple[str, str, str, str]) -> tuple[int, int] | None:
+        with closing(self._connect()) as db:
+            row = db.execute(f"SELECT hour, minute FROM reminder_birthday_clocks WHERE {MEMBER_SCOPE}", scope).fetchone()
+            return (row['hour'], row['minute']) if row else None
+
+    def set_birthday_clock(self, scope: tuple[str, str, str, str], clock: tuple[int, int]) -> None:
+        with closing(self._connect()) as db, db:
+            db.execute(
+                """INSERT INTO reminder_birthday_clocks VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (platform_id, group_id, self_id, creator_id) DO UPDATE
+                    SET hour = excluded.hour, minute = excluded.minute""",
+                (*scope, *clock),
+            )
 
     @staticmethod
     def _create(db: sqlite3.Connection, values: dict) -> tuple[Reminder, bool]:
@@ -257,6 +347,7 @@ class ReminderStore:
                 "SELECT * FROM reminders WHERE platform_id = ? AND group_id = ? AND self_id = ? AND event_id = ?",
                 (platform_id, group_id, self_id, event_id),
             ).fetchone()
+            self._clear_time_question(db, (platform_id, group_id, self_id, creator_id), event_id)
             if existing is not None:
                 if existing["creator_id"] != creator_id:
                     raise ValueError("Reminder event owner mismatch")
@@ -355,9 +446,11 @@ class ReminderStore:
             return dict(row) if row is not None else None
 
     def list_for(
-        self, platform_id: str, group_id: str, self_id: str, member_id: str, *, limit: int = 12, offset: int = 0,
+        self, platform_id: str, group_id: str, self_id: str, member_id: str, *,
+        limit: int | None = 12, offset: int = 0,
     ) -> list[Reminder]:
-        """List the group's active reminders. Keep member_id for existing callers."""
+        """List the group's active reminders by next due time. None removes the row limit."""
+        row_limit = -1 if limit is None else max(1, min(limit, 51))
         with closing(self._connect()) as db:
             rows = db.execute(
                 """
@@ -366,7 +459,7 @@ class ReminderStore:
                     AND status IN ('pending', 'sending')
                 ORDER BY due_at, number LIMIT ? OFFSET ?
                 """,
-                (platform_id, group_id, self_id, max(1, min(limit, 51)), max(0, offset)),
+                (platform_id, group_id, self_id, row_limit, max(0, offset)),
             )
             return [Reminder(**row) for row in rows]
 

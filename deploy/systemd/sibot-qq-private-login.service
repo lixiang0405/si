@@ -1,0 +1,18 @@
+[Unit]
+Description=Read QQ login status and codes for the bound WeChat operator
+Requires=sibot-qq-private-login.socket
+After=sibot-qq-private-login.socket sibot-napcat.service
+
+[Service]
+User=siqq
+Group=siqq
+ExecStart=/usr/bin/python3 -B /srv/sibot/outputs/qq-private-login/bridge.py
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost

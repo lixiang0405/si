@@ -1,0 +1,13 @@
+[Unit]
+Description=Run QQ keepalive every 10 to 30 minutes
+
+[Timer]
+OnActiveSec=10min
+OnUnitActiveSec=10min
+RandomizedDelaySec=20min
+FixedRandomDelay=no
+AccuracySec=1us
+Unit=sibot-qq-keepalive.service
+
+[Install]
+WantedBy=timers.target

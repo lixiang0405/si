@@ -4,9 +4,18 @@
 
 | 群命令 | 玩法 |
 | --- | --- |
+| `/斗地主 开桌` | 三人经典扑克牌斗地主，54 张牌，叫分定地主 |
 | `/德州 开桌` | 2–8 人，五手，无限注德州扑克，使用局内筹码 |
 | `/川麻 开桌` | 四人血战到底，支持换三张、定缺、碰杠、抢杠和一炮多响，使用基础计分 |
 | `/三国杀 开桌` | 桌主在大厅选择桌型和武将扩展 |
+
+## 扑克牌斗地主
+
+三人入座后由桌主发牌。每人先拿 17 张，轮流叫 1、2、3 分或不叫，后叫的分数须高于当前叫分。有人叫 3 分立即成为地主，三人都不叫则重新发牌。地主亮出三张底牌并收入手中，先出第一手。
+
+点选手牌后点「出牌」，也可以用「提示」选出一组合法的牌。跟牌须同牌型、同张数且点数更大，炸弹和王炸可以跨牌型压过上一手。连续两人不出时，上一手的玩家重新领出。顺子、连对和飞机可以连到 A。
+
+地主出完手牌即地主获胜，任一农民出完则两名农民共同获胜。底分取最终叫分，每次炸弹、王炸、春天或反春各翻一倍。每位农民按底分乘倍数结算，地主承担两份，分数只记在本桌战报。
 
 ## 三国杀桌型
 
@@ -27,9 +36,25 @@
 
 经典牌组采用 104 张标准牌、4 张 EX 牌和 52 张军争牌，保留各牌的花色、点数和张数。大厅可勾选风、火、林、山、神将扩展，共 40 张扩展武将牌。本轮补入天香、鬼道、驱虎、放逐、巧变、武魂、归心、多牌龙魂、极略与连破等技能。点按手牌可查看牌面和可执行操作。兼容范围列在邓艾、左慈等对应的武将说明里。[经典血战到底规则](https://www.sanguosha.com/act/20140228/index.html)
 
-## 运行
+## 本地试玩
 
-Ubuntu 安装、手机 HTTPS 及验收命令见[项目部署手册](../../README.md)。独立启动时在本目录运行 `python server.py --help`。
+从仓库根目录进入 `work/si-game-room-source`。在终端启动牌桌，网页端口为 8875，内部桥接端口为 8876。
+
+```bash
+cd work/si-game-room-source
+python3 -m venv .venv
+.venv/bin/python -m pip install -c ../../deploy/ubuntu-py312-constraints.txt aiohttp cryptography
+.venv/bin/python -B server.py --host 127.0.0.1 --port 8875 --bridge-port 8876
+```
+
+另开终端，在相同目录生成试玩邀请。按终端提示打开邀请链接和接受本地测试证书。不同浏览器或独立浏览器配置可以扮演不同玩家。
+
+```bash
+.venv/bin/python -B server.py --host 127.0.0.1 --port 8875 --demo holdem
+.venv/bin/python -B server.py --host 127.0.0.1 --port 8875 --demo sichuan
+.venv/bin/python -B server.py --host 127.0.0.1 --port 8875 --demo kingdoms
+.venv/bin/python -B server.py --host 127.0.0.1 --port 8875 --demo landlord
+```
 
 ## 邀请、席位和结算
 
@@ -61,7 +86,7 @@ Ubuntu 的 /反馈 部署 已通过独立宿主 root 服务 sibot-deploy 接入�
 ## 运行本地牌局测试
 
 ```powershell
-.\work\astrbot-venv\Scripts\python.exe -B -m unittest discover -s work/si-game-room-source -p 'test_*.py' -v
+.\work\astrbot-venv\Scripts\python.exe -B -m unittest discover -s work/si-game-room-review -p 'test_*.py' -v
 ```
 
 测试使用临时数据库、独立客户端会话和本机 HTTPS，包含从开桌到整桌结算的模拟。

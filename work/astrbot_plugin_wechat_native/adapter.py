@@ -241,6 +241,15 @@ class WeChatNativeAdapter(Platform):
                 return callable(check) and check(self.meta().id, thread)
         return False
 
+    def _is_group_reminder_command(self, text: str) -> bool:
+        if not text.lstrip().startswith("/"):
+            return False
+        for plugin in star_registry:
+            if plugin.name == "astrbot_plugin_qoder_neko" and plugin.activated:
+                check = getattr(plugin.star_cls, "is_group_reminder_command", None)
+                return callable(check) and check(text)
+        return False
+
     async def _record_local_history(self, raw: dict, origin: str) -> None:
         # Record before mention/probability filtering and before asynchronous media delivery.
         for plugin in star_registry:
@@ -391,6 +400,8 @@ class WeChatNativeAdapter(Platform):
             if (msg_type == 1 or is_quote) and GROUP_FEEDBACK_COMMAND.match(text):
                 # Feedback records the command even when the quoted image has expired.
                 return "text"
+            if (msg_type == 1 or is_quote) and self._is_group_reminder_command(text):
+                return "reminder_command"
             if mentioned and is_summary_command(text):
                 return "text"
         if is_direct_voice:
@@ -1294,7 +1305,7 @@ class WeChatNativeAdapter(Platform):
             )
         if fresh and cacheable and not is_summary_command(converted.message_str):
             self.summary_cache.add(raw)
-        if fresh and kind == "text":
+        if fresh and kind in {"text", "reminder_command"}:
             self.loop_guard.incoming(thread, message_id, "/模型 绑定" if model_pairing else converted.message_str)
             wrapped = WeChatNativeEvent(converted, self)
             if model_pairing:

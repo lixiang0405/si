@@ -5,6 +5,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import html
 import importlib
 import ipaddress
 import json
@@ -24,6 +25,7 @@ from certificates import local_certificate
 
 ROOT = Path(__file__).resolve().parent
 GAMES = {
+    "landlord": {"name": "斗地主", "minimum": 3, "capacity": 3},
     "holdem": {"name": "德州", "minimum": 2, "capacity": 8},
     "sichuan": {"name": "四川麻将", "minimum": 4, "capacity": 4},
     "kingdoms": {"name": "三国杀", "minimum": 4, "capacity": 8},
@@ -406,14 +408,35 @@ async def errors(request, handler):
     try:
         response = await handler(request)
     except RoomError as error:
-        response = web.json_response({"error": str(error), "room_error": True}, status=error.status)
+        if request.match_info.route.name in {"room-invite", "room-page"} and wants_document(request):
+            message = html.escape(str(error))
+            response = web.Response(
+                text='<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
+                     '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                     '<title>牌桌邀请 · 缘缘庄</title><main><h1>请从原群进入牌桌</h1>'
+                     f'<p>{message}</p><p>请回到原 QQ 群或微信群，打开祀发的完整邀请链接。'
+                     '邀请过期后，可以在群里重新开桌。</p></main></html>',
+                status=error.status, content_type="text/html", headers={"Vary": "Accept"},
+            )
+        else:
+            response = web.json_response({"error": str(error), "room_error": True}, status=error.status)
     except web.HTTPException as error:
         error.headers.update(headers)
         error.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
         raise
     response.headers.update(headers)
+    if response.status == 200 and request.match_info.route.name in {"room-assets", "room-worker"}:
+        response.headers["Cache-Control"] = "no-cache"
     response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
     return response
+
+
+def wants_document(request):
+    for entry in request.headers.get("Accept", "").lower().split(","):
+        media, *params = (field.strip() for field in entry.split(";"))
+        if media == "text/html" and not any(re.fullmatch(r"q\s*=\s*0(?:\.0*)?", param) for param in params):
+            return True
+    return False
 
 
 async def object_body(request):
@@ -432,11 +455,21 @@ def public_app(store, origin):
     app = web.Application(middlewares=[errors], client_max_size=8192)
     site = ROOT / "web"
     index = (site / "index.html").read_text(encoding="utf-8")
-    bootstrap = re.search(r'<script id="room-bootstrap">([\s\S]*?)</script>', index)
-    policy = CONTENT_SECURITY_POLICY
-    if bootstrap:
-        digest = base64.b64encode(hashlib.sha256(bootstrap[1].encode()).digest()).decode("ascii")
-        policy += f"; script-src 'self' 'sha256-{digest}'"
+
+    def room_document(room):
+        if not ROOM_ID.fullmatch(room):
+            raise RoomError("牌桌编号无效。", 404)
+        path = f"/r/{room}/"
+        body = index.replace("__ROOM_PATH__", path)
+        policy = CONTENT_SECURITY_POLICY
+        for tag, identifier in (("style", "room-critical"), ("script", "room-bootstrap")):
+            block = re.search(fr'<{tag} id="{identifier}">([\s\S]*?)</{tag}>', body)
+            if block:
+                digest = base64.b64encode(hashlib.sha256(block[1].encode()).digest()).decode("ascii")
+                policy += f"; {tag}-src 'self' 'sha256-{digest}'"
+        return web.Response(text=body, content_type="text/html", headers={
+            "Content-Security-Policy": policy, "Content-Location": path, "Vary": "Accept",
+        })
 
     async def ready(request):
         try:
@@ -456,14 +489,15 @@ def public_app(store, origin):
             raise RoomError("请从祀发在群里的邀请链接进入。", 404)
         room, visitor, max_age = store.admit_invite(token, request.cookies)
         path = f"/r/{room}/"
-        redirect = web.Response(status=303, headers={"Location": path})
-        redirect.set_cookie(f"seat_{room}", visitor, path="/", secure=True, httponly=True,
+        response = room_document(room) if wants_document(request) else web.Response(
+            status=303, headers={"Location": path, "Vary": "Accept"})
+        response.set_cookie(f"seat_{room}", visitor, path="/", secure=True, httponly=True,
                             samesite="Lax", max_age=max_age)
-        return redirect
+        return response
 
     async def room_page(request):
         store.view(*session(request))
-        return web.Response(text=index, content_type="text/html", headers={"Content-Security-Policy": policy})
+        return room_document(request.match_info["room"])
 
     async def view(request):
         return web.json_response(store.view(*session(request)))
@@ -476,13 +510,17 @@ def public_app(store, origin):
     async def no_invite(request):
         return web.FileResponse(site / "invite.html", status=403)
 
+    async def worker(request):
+        return web.FileResponse(site / "room-worker.js", headers={"Content-Type": "application/javascript"})
+
     app.router.add_get("/", no_invite)
     app.router.add_get("/ready", ready)
-    app.router.add_get("/i/{token}", invite)
-    app.router.add_get("/r/{room}/", room_page)
+    app.router.add_get("/i/{token}", invite, name="room-invite")
+    app.router.add_get("/r/{room}/", room_page, name="room-page")
     app.router.add_get("/r/{room}/state", view)
     app.router.add_post("/r/{room}/action", action)
-    app.router.add_static("/assets", site / "assets", show_index=False)
+    app.router.add_get("/room-worker.js", worker, name="room-worker")
+    app.router.add_static("/assets", site / "assets", show_index=False, name="room-assets")
     return app
 
 

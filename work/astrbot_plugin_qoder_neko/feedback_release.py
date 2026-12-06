@@ -48,6 +48,8 @@ def fail_unclaimed_release(store, release_id: int, message: str) -> bool:
 
 
 def confirmation_label(record: dict) -> str:
+    if record["discarded_at"] is not None:
+        return "已删除 · 已确认结束" if record["confirmed_at"] is not None else "已删除 · 待确认结束"
     if record["release_id"] is not None:
         return si_reply("已部署 · 批次 #{release_id}", release_id=record['release_id'])
     if record["confirmed_at"] is not None:
@@ -113,7 +115,7 @@ def register_confirmation_view(plugin) -> None:
         if not administrator():
             return response({"message": si_reply("请用 AstrBot 管理员账号登录。")}, 403)
         store = plugin.feedback_store()
-        rows = store.list("completed", limit=50)
+        rows = store.list_for_confirmation()
         return response({"tickets": [
             {"id": row["id"], "report": row["report"], "result": row["result"][:1000],
              "revision": row["updated_at"], "status": confirmation_label(row),

@@ -15,9 +15,9 @@ from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.message_type import MessageType
 
 
-GAME_COMMAND = re.compile(r"/(德州|川麻|四川麻将|三国杀)\s+开桌")
-GAME_NAMES = {"德州": "holdem", "川麻": "sichuan", "四川麻将": "sichuan", "三国杀": "kingdoms"}
-GAME_LABELS = {"holdem": "德州", "sichuan": "川麻", "kingdoms": "三国杀"}
+GAME_COMMAND = re.compile(r"/(德州|川麻|四川麻将|三国杀|斗地主)\s+开桌")
+GAME_NAMES = {"德州": "holdem", "川麻": "sichuan", "四川麻将": "sichuan", "三国杀": "kingdoms", "斗地主": "landlord"}
+GAME_LABELS = {"holdem": "德州", "sichuan": "川麻", "kingdoms": "三国杀", "landlord": "斗地主"}
 ROUTE_ID = re.compile(r"[A-Za-z0-9_@.-]{1,140}")
 QQ_ID = re.compile(r"[1-9][0-9]{0,17}")
 ROOM_ID = re.compile(r"[a-f0-9]{16}")

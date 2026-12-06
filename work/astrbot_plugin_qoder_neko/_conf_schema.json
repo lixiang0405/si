@@ -9,7 +9,15 @@
     "description": "推理档位",
     "type": "string",
     "default": "max",
-    "options": ["default", "none", "low", "medium", "high", "xhigh", "max"],
+    "options": [
+      "default",
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
     "hint": "选择模型支持的档位。default 使用模型自己的默认档位。"
   },
   "context_window": {
@@ -88,7 +96,7 @@
     "description": "群网页棋牌室",
     "type": "bool",
     "default": false,
-    "hint": "启动本机的祀棋牌室后，可在个人 QQ 群和已放行的微信群发 /德州 开桌、/川麻 开桌 或 /三国杀 开桌。原群只收一次链接和最终结算。"
+    "hint": "启动祀棋牌室后，可在个人 QQ 群和已放行的微信群发 /斗地主 开桌、/德州 开桌、/川麻 开桌 或 /三国杀 开桌。原群只收一次链接和最终结算。"
   },
   "reply_to_all_group_messages": {
     "description": "回复所有群消息",
@@ -96,22 +104,56 @@
     "default": false,
     "hint": "开启时，已接入的微信群消息逐条触发，无需 @。QQ 群使用单独的「QQ 群随机接话概率」。"
   },
-  "mention_only_groups": {
-    "description": "仅被真正 @ 时接话的群",
-    "type": "list",
-    "default": [],
-    "hint": "每项填写 平台实例ID:群ID。微信使用以 @chatroom 结尾的房间 ID。这些群仍可提交 /反馈。"
-  },
   "qq_group_reply_chance": {
     "description": "QQ 群随机接话概率",
     "type": "int",
     "default": 20,
-    "hint": "普通群消息触发回复的百分比。0 表示不主动接话，100 表示每条参与抽样的消息都会触发。实际 @ 祀、开头写 @祀 和功能指令可直接触发。"
+    "hint": "普通 QQ 群消息进入接话判断的默认百分比，单独指定的群规则优先。0 表示不主动接话，100 表示每条合格候选都交给模型判断，不保证逐条回复。实际 @ 祀、开头写 @祀 和功能指令可直接触发。"
   },
   "remember_group_jokes": {
     "description": "记住本群的梗和外号",
     "type": "bool",
     "default": true,
     "hint": "后台整理并在本机按群保存常用梗和外号，最多 64 条。关闭后停止整理和调用。"
+  },
+  "enable_wechat_qq_relogin": {
+    "description": "微信退出时向已绑定 QQ 管理员私发登录二维码",
+    "type": "bool",
+    "default": false
+  },
+  "wechat_relogin_platform": {
+    "description": "需要监测的 WeChat Native 平台 ID",
+    "type": "string",
+    "default": "wechat-si"
+  },
+  "wechat_relogin_qq_platform": {
+    "description": "接收扫码提醒的 OneBot v11 平台 ID",
+    "type": "string",
+    "default": "qq-personal"
+  },
+  "wechat_relogin_token_file": {
+    "description": "本机 WeChat Native 登录权限令牌文件",
+    "type": "string",
+    "default": ""
+  },
+  "qq_relogin_wechat_platform": {
+    "description": "绑定管理员的 WeChat Native 实例 ID",
+    "type": "string",
+    "default": "wechat-si"
+  },
+  "qq_relogin_qq_platform": {
+    "description": "需要监测的 OneBot v11 实例 ID",
+    "type": "string",
+    "default": "qq-personal"
+  },
+  "enable_qq_wechat_relogin": {
+    "description": "QQ 掉线时向绑定微信私聊发二维码",
+    "type": "bool",
+    "default": false
+  },
+  "qq_relogin_socket": {
+    "description": "本机 NapCat 登录状态与二维码套接字",
+    "type": "string",
+    "default": "/run/sibot-qq-private-login.sock"
   }
 }

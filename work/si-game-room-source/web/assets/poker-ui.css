@@ -1,0 +1,174 @@
+/* Shared printed deck. Ranks stay visible on the left edge of overlapped hands. */
+#app:is([data-kind="holdem"],[data-kind="landlord"]) .playing-card {
+  container-type: inline-size;
+  border-radius: 7% / 5%;
+  color: #182b39;
+  box-shadow: 0 1px 0 #d4c0a4, 0 3px 6px #07100b66;
+}
+#app:is([data-kind="holdem"],[data-kind="landlord"]) .playing-card:not(.empty) {
+  background: linear-gradient(140deg, #fffdf2 2%, #f9f2dd 75%, #e8dcc7);
+  border: 1px solid #f3e1bb;
+}
+#app .playing-card.red { color: #ad392a; }
+#app .playing-card[data-suit]::after { content: none; }
+#app .playing-card .card-corner {
+  z-index: 2; display: grid; top: 5%; left: 6%; right: auto; bottom: auto;
+  min-width: 17%; gap: 0; font: bold 13px/.85 Georgia, serif;
+  font-size: clamp(9px, 25cqw, 23px);
+}
+#app .playing-card .card-corner em { font-size: .78em; line-height: 1; }
+#app .playing-card .card-corner-bottom { inset: auto 6% 5% auto; transform: rotate(180deg); }
+#app .playing-card .suit-grid { display:block; inset: 24% 33%; }
+#app .playing-card .suit-grid > span { line-height: 1; font-size: 10px; font-size: clamp(6px, 20cqw, 22px); }
+#app .playing-card .suit-grid :is(.p-y3,.p-y4) { transform: translate(-50%,-50%) rotate(180deg); }
+.portrait-card {
+  position: absolute; inset: 9% 18%; width: 64%; height: 82%;
+  object-fit: cover; border: 1px solid #8e785d9c; border-radius: 1px;
+}
+.engraved-ace {
+  display: grid; place-items: center; position: relative;
+  width: 50%; aspect-ratio: 1; font-size: 24px; font-size: 52cqw;
+}
+.engraved-ace::before {
+  content: ""; position: absolute; inset: 6%;
+  transform: rotate(45deg); border: 1px solid #b79d6b80; border-radius: 12%;
+}
+.engraved-ace i { z-index: 1; font-style: normal; line-height: 1; }
+
+/* Hold'em — inlaid oval rail, card wells, and stacked clay chips. */
+.table-holdem .arena {
+  background: radial-gradient(ellipse at 50% 48%, #1f3e4477 7%, #0e202ddd 84%),
+    var(--game-art) center 52% / cover;
+}
+.table-holdem .felt-orbit {
+  inset: 11% 5%; border-radius: 45% / 48%; border: 2px solid #ac956d;
+  background: radial-gradient(ellipse at 49% 39%,#345e6099 0%,#21464db3 45%,#102e38de 95%),
+    url("/assets/crane-felt.webp") center / cover, #23464a;
+  box-shadow: inset 0 0 0 5px #322c2a, inset 0 0 0 7px #b59d7370,
+    inset 0 3px 29px 12px #0a222dcc, 0 0 0 5px #332c27, 0 0 0 7px #7a6950, 0 16px 25px #0008;
+}
+.table-holdem .felt-orbit::after { inset: 16px; border: 1px solid #d8c5a458; border-radius: inherit; }
+.table-holdem .arena .seat {
+  border-radius: 24px 8px 8px 24px; padding: 6px 9px 6px 5px; align-items: center;
+  border-color: #73979777; background: linear-gradient(115deg,#253e43f7,#152b36f7);
+}
+.table-holdem .arena .seat.current { border-color: #f4c379; }
+.table-holdem .arena .seat[data-status="folded"] { opacity: .65; }
+.table-holdem .seat .avatar { border: 2px solid #b4a387; outline: 1px solid #443c32; border-radius: 50%; }
+.table-holdem .seat .seat-marker {
+  display: grid; align-items: center; min-width: 18px; height: 18px; padding: 0 2px; text-align: center;
+  border: 1px solid #fff0c6; border-radius: 50%; color: #493d2c; background: #dfc99f; font: bold 9px/1 Georgia, serif;
+}
+.holdem-center { gap: 10px; }
+.pot-display { display: flex; align-items: center; gap: 11px; color: #fff1d3; }
+.pot-tally { display: grid; justify-items: start; text-align: left; gap: 1px; }
+.pot-tally small { color: #cfddcf; font-size: 10px; letter-spacing: .13em; }
+.pot-tally strong { font: 700 clamp(22px,2.4vw,36px)/.98 Georgia,serif; font-variant-numeric: tabular-nums; }
+.chip-stacks { width: 49px; height: 28px; position: relative; }
+.poker-chip {
+  --ceramic: #c27150;
+  display: block; width: 21px; height: 21px; border-radius: 50%; border: 1px solid #392d26;
+  background: radial-gradient(circle at center,var(--ceramic) 0 39%,#fff1ce 40% 44%,var(--ceramic) 45% 55%,transparent 56%),
+    repeating-conic-gradient(var(--ceramic) 0deg 29deg,#e4dec8 30deg 44deg,var(--ceramic) 45deg);
+}
+.chip-stacks .poker-chip {
+  position: absolute; transform: scaleY(.58); box-shadow: 0 2px 0 #c9b498,0 4px 0 #3e443d,
+    0 6px 0 var(--ceramic),0 8px 0 #2c3635,0 10px 0 var(--ceramic),0 12px 0 #34302b;
+}
+.chip-stacks .jade { --ceramic: #458775; left: 0; top: 1px; }
+.chip-stacks .coral { --ceramic: #bd624b; left: 14px; top: -4px; }
+.chip-stacks .ivory { --ceramic: #a5946b; left: 26px; top: 4px; }
+.chip-in-flight { position: absolute; top: 0; left: 0; z-index: 5; pointer-events: none; }
+.community-cards { padding: 5px 7px; border: 1px solid #b1b6a43b; border-radius: 6px; background: #071b252b; }
+.community-cards .playing-card.empty { border: 1px solid #c5c29c55; background: #102f39a6; box-shadow: inset 0 1px 3px #11232385; }
+.community-cards .playing-card.empty span { opacity: .45; color: #9ab6af; }
+.community-cards .fresh-reveal { animation: turn-community-card .42s ease-out both; transform-origin: left center; }
+@keyframes turn-community-card {
+  from { opacity: .35; transform: perspective(320px) rotateY(-72deg) translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.table-center .blind-line { display: flex; gap: 9px; color: #e1d9c7; font-variant-numeric: tabular-nums; }
+.blind-line span + span { border-left: 1px solid #d7cba852; padding-left: 9px; }
+.holdem-pocket { display: flex; align-items: center; gap: 24px; padding: 8px 6px 10px; }
+.pocket-cards { gap: 0; margin-left: 4px; }
+.pocket-cards .playing-card { width: clamp(56px,5.7vw,78px); transform: rotate(-6deg); }
+.pocket-cards .playing-card + .playing-card { margin-left: -9px; transform: rotate(5deg); }
+.stack-balance { display: grid; gap: 1px; color: #e7e4cf; }
+.stack-balance :is(span,small) { color: #c1c9b9; font-size: 11px; }
+.stack-balance strong { font: 700 clamp(20px,2.3vw,32px)/1.18 Georgia,serif; }
+
+/* Dou Dizhu — vermilion lacquer table with a gold paper-cut inlay. */
+.table-landlord .arena {
+  background: linear-gradient(130deg,#231511cf,#291612bd 65%,#190e0bda),
+    url("/assets/landlord-scene.webp") center / cover;
+}
+.table-landlord .felt-orbit {
+  inset: 13% 6%; border: 2px solid #c09965; border-radius: 54px 15px;
+  background: linear-gradient(90deg,#542422e8 0%, #552222ce 36%, #682e29c7 65%, #4d2421b3),
+    url("/assets/landlord-paper.webp") center / cover, #652d27;
+  box-shadow: inset 0 0 0 4px #40211e, inset 0 0 0 5px #d6a768b3, inset 0 0 42px 6px #30161694,
+    0 0 0 4px #412820,0 0 0 6px #886648,0 14px 32px #0008;
+}
+.table-landlord .felt-orbit::after { inset: 12px; border: 1px solid #ebc08469; border-radius: 41px 9px; }
+.table-landlord .arena .seat {
+  border-radius: 6px 15px 6px 15px; align-items: center;
+  background: linear-gradient(125deg,#3c2e27f5,#251f1cf5); border-color: #987454;
+}
+.table-landlord .arena .seat.current { border-color: #ffe5a2; box-shadow: 0 0 0 2px #e7b36e55,0 3px 13px #1b0d08c7; }
+.table-landlord .arena .seat[data-role="landlord"] .seat-marker { color: #fff1cd; background: #80352d; border-color: #cc9d66; }
+.table-landlord .arena .seat .avatar { background: none; border: 0; position: relative; }
+.seat-handfan { position: relative; width: 28px; height: 28px; display: block; }
+.seat-handfan i {
+  position: absolute; width: 14px; height: 21px; left: 7px; bottom: 3px; transform-origin: bottom center;
+  background: repeating-linear-gradient(42deg,#3f6560 0 2px,#668074 3px,#3e6058 4px);
+  border: 1px solid #e4c69a; border-radius: 2px; box-shadow: inset 0 0 0 1px #473a2a;
+}
+.seat-handfan i:first-child { transform: rotate(-22deg) translateX(-2px); }
+.seat-handfan i:last-child { transform: rotate(22deg) translateX(2px); }
+.seat[data-role="landlord"] .seat-handfan i { background: repeating-linear-gradient(42deg,#a94937 0 2px,#c37c54 3px,#924530 4px); }
+.table-landlord .trick-heading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.table-landlord .trick-heading h2 { color: #fff0c8; font-size: clamp(21px,2.2vw,32px); }
+.table-landlord .trick-detail { border-left: 1px solid #d4ac7899; padding-left: 10px; color: #ead4be; }
+.table-landlord .pass-note { color:#f2d9bd; background: #452823; border-color: #875748; }
+.table-landlord .trick-cards { padding: 3px 0 4px 10px; align-items: center; }
+.table-landlord .trick-cards .playing-card { width: clamp(44px,4.4vw,62px); margin-left: -10px; }
+.table-landlord .trick-cards.long-trick { display: grid; grid-template-columns: repeat(10,minmax(0,1fr)); width: min(95%,410px); }
+.table-landlord .long-trick .playing-card { width: 37px; margin: 0; }
+.landlord-ledger.panel {
+  border-color: #94664680; background: linear-gradient(100deg,#39241ddd,#432821c9),url("/assets/landlord-paper.webp") center / cover;
+}
+.landlord-ledger .bottom-cards { gap: 6px; padding: 5px 0 3px; }
+.landlord-ledger .bottom-cards .playing-card { width: clamp(44px,5vw,65px); }
+.landlord-ledger .score-facts { border-color: #d5a66d50; }
+#app[data-kind="landlord"] .hand-deck { border-top: 2px solid #b98257; }
+#app[data-kind="landlord"] .landlord-hand { padding: 14px 3px 4px; }
+#app[data-kind="landlord"] .select-card[aria-pressed=true] .playing-card {
+  outline: 2px solid #ffd894; box-shadow: 0 3px 0 #b37744,0 4px 9px #080a0966;
+}
+#app[data-kind="landlord"] .select-card[aria-pressed=true]::after { background: #943e2b; color: #fff5ce; }
+.table-landlord .arena.played .trick-cards .playing-card:nth-child(2n) { animation-delay: .045s; }
+
+@media (max-width:686px) {
+  .table-holdem .felt-orbit { inset: 18% 3%; }
+  .table-holdem .felt-orbit::after { inset: 8px; }
+  .table-holdem .arena .seat { border-radius: 5px; padding: 5px; }
+  .table-holdem .seat-marker { align-self: start; }
+  .table-holdem .holdem-center { gap: 4px; }
+  .table-holdem .community-cards { gap: 4px; padding: 3px 5px; }
+  .table-holdem .community-cards .playing-card { width: clamp(29px,9.4vw,42px); }
+  .pot-tally { display:flex; align-items:baseline; gap:6px; }
+  .pot-tally strong { font-size: 21px; }
+  .chip-stacks { transform: scale(.8); transform-origin:right center; }
+  .table-landlord .felt-orbit { inset: 16% 3%; border-radius: 32px 9px; }
+  .table-landlord .felt-orbit::after { inset: 8px; border-radius: 25px 5px; }
+  .table-landlord .arena .seat { display: grid; grid-template-columns: 26px minmax(0,1fr) auto; padding: 5px 6px; }
+  .table-landlord .arena .seat .avatar { display: grid; width: 24px; transform: scale(.86); }
+  .table-landlord .arena .trick-cards .playing-card { width: clamp(30px,8.5vw,42px); margin-left: -8px; }
+  .table-landlord .arena .trick-cards.long-trick { width: min(90%,305px); gap: 2px; }
+  .table-landlord .arena .long-trick .playing-card { width: 28px; margin: 0; }
+  .table-landlord .trick-heading { gap: 6px; }
+  .table-landlord .trick-heading h2 { font-size: 21px; }
+  .table-landlord .trick-detail { padding-left: 6px; }
+  .landlord-ledger .bottom-cards .playing-card { width: 43px; }
+  .holdem-pocket { gap: 18px; }
+}

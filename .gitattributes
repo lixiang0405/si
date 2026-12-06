@@ -7,3 +7,5 @@
 *.patch -text
 *.webp binary
 *.png binary
+*.socket text eol=lf
+*.timer text eol=lf

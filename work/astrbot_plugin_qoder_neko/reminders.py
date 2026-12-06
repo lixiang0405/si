@@ -6,15 +6,17 @@ import re
 import sqlite3
 import time
 from datetime import datetime
+from weakref import WeakValueDictionary
 
 from aiocqhttp.exceptions import Error as OneBotError
 from astrbot.api.message_components import At, Plain
 
+from .message_history import HistoryStore, event_scope
 from .reminder_schedule import (
-    CHINA_TIME, OTHER_TARGET, REMIND, SELF_TARGET, TASK_START, TIME_PATTERNS, TIME_TRANSLATION,
-    TRIM, ReminderSchedule, reminder_request, starts_with_time,
+    CALENDAR_DATE, CHINA_TIME, CLOCK, OTHER_TARGET, REMIND, SELF_TARGET, TASK_START, TIME_PATTERNS,
+    TIME_TRANSLATION, TRIM, ReminderSchedule, ScheduleError, clock_reply, reminder_request, starts_with_time,
 )
-from .reminder_store import Reminder, ReminderStore
+from .reminder_store import TIME_QUESTION_TTL, Reminder, ReminderStore
 from .reminder_transport import deliver_group_reminder
 from .reply_texts import si_reply
 from .reply_timing import without_timing
@@ -31,17 +33,58 @@ REMINDER_LIST = re.compile(
 REMINDER_CANCEL = re.compile(r"(?:取消|删除|完成)(?:(?:待办|提醒)\s*)?\s*[#＃]?([1-9][0-9]{0,17})[。？?！!]*")
 NATIVE_MENTION = re.compile(r"@[^@\u2005\r\n]{1,120}\u2005[ \t]*")
 TYPED_MENTION = re.compile(r"(?<![A-Za-z0-9_])[@＠](?=\S)")
+BIRTHDAY_CLOCK = re.compile(
+    r"(?:(?:是的|对|好)[\s，,]+)?(?P<future>以后|今后)?\s*生日(?:都)?(?:是|按|定在)\s*"
+    r"(?P<clock>.+?)(?:\s*提醒(?:我)?)?"
+)
 RECENT_SPEAKER = "刚才发言的人"
 HELP = (
     "在群里先 @祀 再交代自然语言提醒，也可以直接用 /待办 命令设置。\n"
     "可以说「明天早上8点提醒我上班」「30s后提醒我喝水」或「5min后提醒我关火」。\n"
     "给群友设提醒时实际 @ 对方，也可以说「帮我 @昵称 交材料」或「帮我 @刚才发言的人 交材料」。\n"
-    "可以说「叫老王起床」「让老王起床」「提醒老王10s后起床」，省略时间就立即 @。\n"
+    "可以说「叫老王起床」或「让老王起床」来立即 @，也可以说「提醒老王10s后起床」。\n"
     "首次遇到不认识的称呼时会请你实际 @ 一次并记在本地。\n"
     "用 /待办 列表 查看本群全部待办，群成员都能用 /待办 取消 编号 结束提醒。"
 )
 PAGE_SIZE = 8
 LATE_AFTER_SECONDS = 60
+WECHAT_DEFAULT_CLOCK = (9, 30)
+
+
+def reminder_followup(text: str) -> tuple[str, str] | None:
+    if text.endswith(("?", "？")):
+        return None
+    text = text.translate(TIME_TRANSLATION).strip(TRIM)
+    if CLOCK.fullmatch(text):
+        return "clock", text
+    if (setting := BIRTHDAY_CLOCK.fullmatch(text)) and CLOCK.fullmatch(setting["clock"].strip()):
+        return ("birthday_default" if setting["future"] else "birthday_clock"), setting["clock"]
+    if (day := CALENDAR_DATE.match(text)) and day["month"] and text[day.end():].strip().endswith("生日"):
+        return "birthday_item", text
+    return None
+
+
+def reminder_scope(event) -> tuple[str, str, str, str]:
+    return event.get_platform_id(), event.get_group_id(), event.get_self_id(), event.get_sender_id()
+
+
+def reminder_event_id(event) -> str:
+    """Key WeChat reminders by the server ID rather than a reusable profile row ID."""
+    message_id = str(event.message_obj.message_id or "")
+    if event.get_platform_name() != "wechat_native":
+        return message_id
+    raw = event.message_obj.raw_message
+    if not isinstance(raw, dict):
+        return ""
+    server_id = raw.get("serverId")
+    if isinstance(server_id, str) and re.fullmatch(r"[1-9][0-9]{0,19}", server_id):
+        return f"wechat-server:{server_id}"
+    created_at = raw.get("createdAt")
+    if not message_id or not isinstance(created_at, str) or not created_at:
+        return ""
+    return "wechat-local:" + json.dumps(
+        [message_id, event.get_sender_id(), created_at], ensure_ascii=False, separators=(",", ":"),
+    )
 
 
 def reminder_message(event, prompt: str, *, transcribed: bool) -> tuple[str, tuple[str, ...]] | None:
@@ -257,6 +300,7 @@ class GroupReminders:
         self.member_name = member_name
         self.wake = asyncio.Event()
         self.worker: asyncio.Task | None = None
+        self.request_locks = WeakValueDictionary()
 
     def start(self) -> None:
         if self.worker is None or self.worker.done():
@@ -267,6 +311,9 @@ class GroupReminders:
         if self.worker is not None:
             self.worker.cancel()
             await asyncio.gather(self.worker, return_exceptions=True)
+
+    def request_lock(self, event) -> asyncio.Lock:
+        return self.request_locks.setdefault(reminder_scope(event), asyncio.Lock())
 
     def alias_context(self, event, history=()) -> dict[str, dict[str, str]]:
         if event.is_private_chat() or not event.get_group_id():
@@ -347,6 +394,66 @@ class GroupReminders:
                 names.setdefault(member, alias)
         return [{"target_id": member, "nickname": names.get(member, member)} for member in candidates]
 
+    async def wechat_list_names(self, event, members: set[str]) -> dict[str, str]:
+        names = {}
+
+        def remember(member: str, *values) -> None:
+            for value in values:
+                if isinstance(value, str):
+                    name = " ".join(value.split())
+                    if name and name != member and not re.fullmatch(r"wxid_[a-z0-9_-]+", name, re.I):
+                        names[member] = name[:40]
+                        return
+
+        try:
+            async with asyncio.timeout(3):
+                roster = await event.adapter.client.group_roster_names(event.get_group_id())
+        except Exception as error:
+            self.logger.debug("Reminder group names unavailable (%s)", type(error).__name__)
+            roster = {}
+        for member in members:
+            record = roster.get(member, {})
+            remember(member, record.get("roomDisplayName"), record.get("nickname"))
+
+        remaining = members.difference(names)
+        if self.member_name is None or not remaining:
+            return names
+
+        slots = asyncio.Semaphore(8)
+
+        async def lookup(member: str) -> None:
+            async with slots:
+                try:
+                    remember(member, await self.member_name(event, member))
+                except Exception as error:
+                    self.logger.debug("Reminder member name unavailable (%s)", type(error).__name__)
+
+        try:
+            async with asyncio.timeout(5):
+                await asyncio.gather(*(lookup(member) for member in sorted(remaining)))
+        except TimeoutError:
+            pass
+        return names
+
+    async def list_wechat_reminders(self, event, scope: tuple[str, str, str, str]) -> str | None:
+        rows = await asyncio.to_thread(self.store.list_for, *scope, limit=None)
+        if not rows:
+            return si_reply("本群暂时没有待办。")
+        members = {member for row in rows for member in (row.creator_id, row.target_id)}
+        names = await self.wechat_list_names(event, members)
+        if event.is_stopped() or self.group_paused(*scope[:2]):
+            return None
+        lines = ["本群待办（按下次提醒时间排序，北京时间）"]
+        for row in rows:
+            schedule = ReminderSchedule.from_dict(json.loads(row.schedule))
+            creator = names.get(row.creator_id, "昵称暂不可用")
+            target = names.get(row.target_id, "昵称暂不可用")
+            recurrence = f"{schedule.description()}，" if schedule.kind != "once" else ""
+            task = " ".join(row.text.split())
+            lines.append(f"#{row.number} {reminder_time(row.due_at)} · {task}（{recurrence}{creator}创建，提醒 {target}）")
+        event.set_extra("si_wechat_reminder_list", True)
+        return "\n".join(lines)
+
     async def register_alias(self, event, args: str, targets: tuple[str, ...]) -> str:
         if event.is_private_chat() or not event.get_group_id():
             return si_reply("请到对应的群里用「/标记 称呼 @群友」或「/登记 称呼 @群友」登记。")
@@ -392,7 +499,7 @@ class GroupReminders:
             index = int(choice[2])
             if not 1 <= index <= len(options):
                 return si_reply("请回复 1 至 {count} 选择本群「{alias}」对应的成员。", count=len(options), alias=question['alias'])
-            message_id = str(event.message_obj.message_id or "")
+            message_id = reminder_event_id(event)
             if not message_id:
                 return si_reply("这条选择消息没有可用编号，请重新发送选择。")
             option = options[index - 1]
@@ -461,7 +568,7 @@ class GroupReminders:
                 return None
         if len(targets) != 1 or targets[0] in {event.get_self_id(), "all"}:
             return si_reply("请只实际 @ 一位群友，确认本群「{alias}」对应谁。", alias=alias)
-        message_id = str(event.message_obj.message_id or "")
+        message_id = reminder_event_id(event)
         if not message_id:
             return si_reply("这条确认消息没有可用编号，请重新实际 @ 对方一次。")
         remember = not any(json.loads(row["options"]) for row in questions if row["alias"] == alias)
@@ -480,8 +587,55 @@ class GroupReminders:
             return si_reply("已选择对应群友，原提醒已登记为 {numbers}。", numbers=numbers)
         return si_reply("已把本群「{alias}」与这位群友的对应关系记在本地，原提醒已登记为 {numbers}。", alias=alias, numbers=numbers)
 
+    async def followup(self, event, followup: tuple[str, str], *, addressed: bool, history_store: HistoryStore) -> str | None:
+        kind, text = followup
+        scope = reminder_scope(event)
+        now = datetime.now(CHINA_TIME)
+        if kind == "birthday_item":
+            if not self.store.has_recent_birthday(scope, now.timestamp()):
+                return None
+            return await self.command(
+                event, f"提醒我 {text}", (), explicit=False, allow_create=True, history_store=history_store,
+            )
+
+        questions = self.store.time_questions(scope, now.timestamp(), birthdays=kind != "clock")
+        if not questions and kind != "birthday_default":
+            return si_reply("没有正在等你补时间的待办。新建时可以用 /待办 带上日期和事项。") if addressed else None
+        if kind == "birthday_default" and not (addressed or questions or self.store.has_recent_birthday(scope, now.timestamp())):
+            return None
+        try:
+            clock = clock_reply(text)
+        except ScheduleError as error:
+            return str(error)
+        if clock is None:
+            return None
+
+        replies = []
+        if kind == "birthday_default":
+            self.store.set_birthday_clock(scope, clock)
+            replies.append(f"你在本群的生日提醒默认设在 {clock[0]:02d}:{clock[1]:02d}（北京时间）。")
+        selected = questions[:1] if kind == "clock" else reversed(questions)
+        for question in selected:
+            if event.is_stopped() or self.group_paused(*scope[:2]):
+                break
+            draft = json.loads(question["payload"])
+            requested_at = datetime.fromtimestamp(question["requested_at"], CHINA_TIME)
+            request = reminder_request(
+                draft["text"], now=requested_at, default_clock=clock, require_clock=True, allow_immediate=False,
+            )
+            result = await self.change(
+                event, scope, request, tuple(draft["targets"]), None, None, now,
+                explicit=True, unknown_alias=draft["alias"], candidates=tuple(draft["candidates"]),
+                event_id=question["event_id"], source_origin=draft["source_origin"],
+                original_message_id=draft["message_id"],
+            )
+            if result:
+                replies.append(result)
+        return "\n".join(replies)
+
     async def command(
-        self, event, text: str, targets: tuple[str, ...], *, explicit: bool, history=(), allow_create: bool = False,
+        self, event, text: str, targets: tuple[str, ...], *, explicit: bool,
+        history_store: HistoryStore, allow_create: bool = False, allow_immediate: bool = True,
     ) -> str | None:
         command = REMINDER_COMMAND.fullmatch(text) if explicit or text.startswith("/") else None
         args = (command[1] or "").strip() if command else text
@@ -490,17 +644,34 @@ class GroupReminders:
         if not (allow_create or command or listing or cancelling):
             return None
         now = datetime.now(CHINA_TIME)
-        request_text = f"/提醒 {args}" if command and args else args
-        request = reminder_request(request_text, now=now) if args and not (listing or cancelling) else None
+        require_clock = event.get_platform_name() == "wechat_native"
+        schedule_options = {"now": now, "require_clock": require_clock, "allow_immediate": allow_immediate}
+        request_text, request = args, None
+        if args and not (listing or cancelling):
+            request = reminder_request(request_text, **schedule_options)
+            if command and request is None:
+                # Shorthand command arguments may omit the reminder verb.
+                request_text = f"/提醒 {args}"
+                request = reminder_request(request_text, **schedule_options)
         if not (command or listing or cancelling or request):
             return None
         if event.is_private_chat() or not event.get_group_id():
             return si_reply("想让我在群里 @ 你，到需要接收提醒的那个群设置。")
-        scope = (event.get_platform_id(), event.get_group_id(), event.get_self_id(), event.get_sender_id())
+        scope = reminder_scope(event)
         try:
             unknown_alias = ""
             candidates = ()
+            history = []
             if request is not None:
+                if before := event.get_extra("si_history_id"):
+                    try:
+                        history = await asyncio.to_thread(
+                            history_store.recent_speakers, event_scope(event), before, scope[2],
+                        )
+                    except (OSError, sqlite3.Error) as error:
+                        self.logger.warning("Reminder speaker lookup unavailable (%s)", type(error).__name__)
+                    if event.is_stopped() or self.group_paused(*scope[:2]):
+                        return None
                 aliases = self.store.aliases(*scope[:3])
                 request_text, targets, unknown_alias, candidates, error = resolve_mentions(
                     request_text, targets, history, event.get_self_id(), aliases,
@@ -509,10 +680,11 @@ class GroupReminders:
                     return error
                 if request_text is None:
                     return None
-                request = reminder_request(request_text, now=now)
+                request = reminder_request(request_text, **schedule_options)
             return await self.change(
                 event, scope, request, targets, listing, cancelling, now,
                 explicit=bool(command), unknown_alias=unknown_alias, candidates=candidates, history=history,
+                draft_text=request_text if require_clock else "",
             )
         except sqlite3.Error as error:
             self.logger.warning("Reminder storage unavailable (%s)", type(error).__name__)
@@ -520,10 +692,14 @@ class GroupReminders:
 
     async def change(
         self, event, scope, request, targets, listing, cancelling, now, *, explicit: bool, unknown_alias: str = "",
-        candidates: tuple[str, ...] = (), history=(),
+        candidates: tuple[str, ...] = (), history=(), draft_text: str = "", event_id: str = "", source_origin: str = "",
+        original_message_id: str = "",
     ) -> str | None:
         platform, group, self_id, sender = scope
+        wechat = event.get_platform_name() == "wechat_native"
         if listing:
+            if wechat:
+                return await self.list_wechat_reminders(event, scope)
             page = int(listing[1] or 1)
             rows = self.store.list_for(*scope, limit=PAGE_SIZE + 1, offset=(page - 1) * PAGE_SIZE)
             if not rows:
@@ -544,8 +720,15 @@ class GroupReminders:
                 return si_reply("已结束待办 #{number}。", number=number)
             return si_reply("本群找不到这个编号的有效待办。")
         if request is None:
-            return si_reply(HELP) if explicit else None
-        if request.error:
+            if not explicit:
+                return None
+            help_text = si_reply(HELP)
+            if wechat:
+                hour, minute = WECHAT_DEFAULT_CLOCK
+                help_text += f"\n微信待办省略具体时间时，默认北京时间 {hour:02d}:{minute:02d}。"
+            return help_text
+        waiting_for_clock = bool(request.missing_clock and draft_text)
+        if request.error and not waiting_for_clock:
             return request.error
         if len(targets) > 1 or "all" in targets or (unknown_alias and targets):
             return si_reply("一条待办请只 @ 一位群友。给自己设的话，说「提醒我」。")
@@ -554,26 +737,53 @@ class GroupReminders:
         if not targets and not unknown_alias and (request.target == "other" or request.task.lstrip().startswith("@")):
             return si_reply("请在这条消息里实际 @ 要提醒的那位群友。")
         target = targets[0] if targets else sender
-        if not request.schedule or not request.task or len(request.task) > 240:
+        if not request.task or len(request.task) > 240:
             return si_reply("请写清提醒时间和要做的事，事项控制在 240 字以内。")
-        event_id = event.message_obj.message_id
+        event_id = event_id or reminder_event_id(event)
         if not event_id:
             return si_reply("这条消息没有可用的编号，请重新发一次。")
+        source_origin = source_origin or event.unified_msg_origin
+        if waiting_for_clock:
+            birthday = request.task.endswith("生日") and not unknown_alias
+            clock = None
+            if request.allow_default_clock:
+                preference = self.store.birthday_clock((*scope[:3], target)) if birthday else None
+                clock = preference or WECHAT_DEFAULT_CLOCK
+            if clock is None:
+                payload = json.dumps({
+                    "text": draft_text, "targets": targets, "alias": unknown_alias,
+                    "candidates": candidates, "source_origin": source_origin,
+                    "message_id": str(event.message_obj.message_id or ""),
+                }, ensure_ascii=False)
+                if not self.store.ask_time(scope, event_id, payload, birthday=birthday and target == sender, now=now.timestamp()):
+                    return ""
+                minutes = TIME_QUESTION_TTL // 60
+                return f"{request.error} 请你在 {minutes} 分钟内回复具体时刻，比如「@祀 09:30」（北京时间）。补齐后我再登记。"
+            request = reminder_request(draft_text, now=now, default_clock=clock, require_clock=True)
+            if request is not None and request.error:
+                return request.error
+        if request is None or request.schedule is None:
+            return si_reply("请写清提醒时间和要做的事，事项控制在 240 字以内。")
         first = now if request.immediate else request.schedule.next_after(now)
         if first is None:
             return si_reply("这个时间已经过了，请换一个时间。")
+        options = await self.alias_options(event, candidates, history) if unknown_alias and candidates else []
+        if event.is_stopped() or self.group_paused(platform, group):
+            return None
+        if original_message_id and event.adapter.state.message_status(original_message_id) == "recalled":
+            self.store.discard_time_question(scope, event_id)
+            return si_reply("原消息已撤回。要设置这条待办，请重新发一次。")
         if unknown_alias:
-            options = await self.alias_options(event, candidates, history) if candidates else []
             existing = self.store.ask_alias(
-                platform, event.get_platform_name(), group, self_id, sender, str(event_id), unknown_alias,
+                platform, event.get_platform_name(), group, self_id, sender, event_id, unknown_alias,
                 request.task, json.dumps(request.schedule.to_dict(), ensure_ascii=False), first.timestamp(),
-                source_origin=event.unified_msg_origin, options=json.dumps(options, ensure_ascii=False),
+                source_origin=source_origin, options=json.dumps(options, ensure_ascii=False),
             )
             if existing is not None:
                 if not confirmation_rows([existing]):
                     return ""
                 return si_reply("这条消息已登记为待办 #{number}。", number=existing.number)
-            pending = next((row for row in self.store.alias_questions(*scope) if row["event_id"] == str(event_id)), None)
+            pending = next((row for row in self.store.alias_questions(*scope) if row["event_id"] == event_id), None)
             options = json.loads(pending["options"]) if pending is not None else []
             if options:
                 lines = [si_reply("我还不能确定本群「{alias}」具体指谁，匹配到多位成员，请选择。", alias=pending['alias'])]
@@ -585,9 +795,9 @@ class GroupReminders:
                 si_reply("我还不能确定本群「{unknown_alias}」对应谁，请你在本群单独实际 @ 对方一次。我会把这个称呼存到本地，并继续这条提醒。", unknown_alias=unknown_alias)
             )
         row, created = self.store.create(
-            platform, event.get_platform_name(), group, self_id, sender, target, str(event_id),
+            platform, event.get_platform_name(), group, self_id, sender, target, event_id,
             request.task, json.dumps(request.schedule.to_dict(), ensure_ascii=False), first.timestamp(),
-            source_origin=event.unified_msg_origin,
+            source_origin=source_origin,
         )
         if not created:
             if not confirmation_rows([row]):

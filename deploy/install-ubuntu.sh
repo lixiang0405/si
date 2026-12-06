@@ -36,6 +36,7 @@ install -d -m 0750 -o root -g sibot /etc/si-game-https
 rsync -a --chown=root:root --chmod=D755,F644 "$repo/deploy/" "$root/deploy/"
 install -m 0644 "$repo"/outputs/{Deploy-SiBotFeedback.py,Deploy-SiBotFeedbackLinux.py,Deploy-WeChatNativeLinux.py,SiBotHostDeploy.py} "$root/outputs/"
 install -m 0755 "$repo/deploy/codex-proxy" "$root/bin/codex-proxy"
+install -m 0755 "$repo/deploy/codex-bot-gateway" "$root/bin/codex-bot-gateway"
 python3 -m venv "$root/venv"
 "$root/venv/bin/pip" install -c "$root/deploy/ubuntu-py312-constraints.txt" 'astrbot==4.29.4' \
     -r "$repo/work/astrbot_plugin_qoder_neko/requirements.txt" -r "$repo/work/astrbot_plugin_wechat_native/requirements.txt"
@@ -59,7 +60,7 @@ fi
 printf 'SI_GAME_HTTPS_HOST=%s\n' "$host" > /etc/si-game-https/public-host.env
 install -m 0644 "$repo/deploy/Caddyfile" /etc/si-game-https/Caddyfile
 env SI_GAME_HTTPS_HOST="$host" "$root/bin/caddy-game-https" validate --config /etc/si-game-https/Caddyfile --adapter caddyfile
-install -m 0644 "$repo"/deploy/systemd/sibot-*.service /etc/systemd/system/
+install -m 0644 "$repo"/deploy/systemd/sibot-{astrbot,deploy,game,game-https,napcat,wechat}.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now sibot-game.service sibot-game-https.service sibot-astrbot.service
 printf 'complete\n' > "$marker"

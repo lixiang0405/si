@@ -1,0 +1,127 @@
+body[data-salon] {
+  --salon-ink: #132621;
+  --salon-light: #41695d;
+  --salon-brass: #d2b57d;
+  background: radial-gradient(ellipse at 56% -16%, var(--salon-light) -20%, transparent 56%),
+    linear-gradient(172deg, var(--salon-ink), #0c1516 85%);
+  background-attachment: fixed;
+}
+body[data-salon="landlord"] { --salon-ink: #291915; --salon-light: #703d2b; --salon-brass: #e1ad73; }
+body[data-salon="holdem"] { --salon-ink: #10232a; --salon-light: #345a65; --salon-brass: #d8bc88; }
+body[data-salon="kingdoms"] { --salon-ink: #151b2a; --salon-light: #49445a; --salon-brass: #d5b78b; }
+
+body[data-salon] .topbar {
+  background: color-mix(in srgb, var(--salon-ink), #07130f 23%);
+  border-bottom-color: color-mix(in srgb, var(--salon-brass), transparent 68%);
+}
+.room-shell .match-head {
+  min-height: clamp(88px, 10vw, 132px);
+  padding-inline: clamp(19px, 2.8vw, 39px);
+  border-color: color-mix(in srgb, var(--salon-brass), transparent 64%);
+  box-shadow: 0 10px 28px #050d1044;
+}
+.room-shell .match-head::before {
+  background: linear-gradient(90deg, var(--salon-ink) 2%, color-mix(in srgb, var(--salon-ink), transparent 15%) 31%, transparent 66%, #0c1516ba),
+    var(--game-art) 70% 49% / cover;
+}
+.match-title .scene-sigil {
+  flex: 0 0 auto;
+  width: clamp(36px, 4.4vw, 54px);
+  color: #fbdfac;
+  background: linear-gradient(145deg, #77604591, #2a2b26c9);
+  border-color: var(--salon-brass);
+}
+.match-title h1 { font-size: clamp(27px, 3.6vw, 49px); text-shadow: 0 3px 10px #060e0d9f; }
+.match-title p { color: #e8dcca; font-size: 12px; }
+.match-tools .button { background: #142422e6; min-height: 37px; }
+.match-tools .button:hover { background: #364239; }
+.match-grid > .panel { border-color: color-mix(in srgb, var(--salon-brass), transparent 70%); }
+.match-grid .board-feed .panel-head,
+.match-grid .panel-head { gap: 8px; }
+.room-shell .panel-head h2 { color: #f0deba; }
+.room-shell summary:hover { color: #ffe8bb; }
+#hand-controls { scroll-margin-top: 82px; }
+
+.lobby-layout .scene {
+  background: #142422;
+  min-height: clamp(370px, 39vw, 540px);
+  border-radius: 12px;
+}
+.lobby-layout .scene-rule { color: #f2debb; }
+.lobby-side .panel:first-child { border-top: 2px solid var(--salon-brass); }
+.scene-status .occupancy { border-radius: 4px; font-variant-numeric: tabular-nums; }
+.lobby-roster .roster-grid { align-items: stretch; }
+
+body.invite-page {
+  background: radial-gradient(ellipse at 60% 0%, #40645262, transparent 65%), #0c1817;
+  color: #f6edd8;
+  padding-block: clamp(18px, 5vw, 64px);
+}
+.invitation-hero {
+  min-height: clamp(325px, 38vw, 487px);
+  padding: clamp(24px, 5vw, 65px);
+  background: linear-gradient(90deg, #0c1e1ae8, #14282760 55%, transparent 90%),
+    url("/assets/inn-night.webp") 60% 46% / cover;
+}
+.invitation-hero .brand-mark { width: 43px; font-size: 24px; }
+.invitation-title h1 { font-size: clamp(54px, 7vw, 100px); letter-spacing: .12em; }
+.invitation-title p { color: #fff0d5; font-size: clamp(13px, 1.4vw, 16px); }
+.game-menu article {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+  padding: 0;
+  border-color: #9e8f685e;
+  background: #1c2a27;
+  box-shadow: 0 10px 25px #070c0b60;
+}
+.game-menu .menu-poster {
+  display: grid;
+  align-content: end;
+  justify-items: start;
+  gap: 6px;
+  min-height: clamp(112px, 15vw, 188px);
+  padding: clamp(10px, 2vw, 22px);
+  background: linear-gradient(0deg, #080f12ed, #0c17123c 60%, transparent), var(--poster) 72% center / cover;
+}
+.menu-poster span {
+  border: 1px solid #d3be8e73;
+  border-radius: 3px;
+  background: #1c2724cd;
+  color: #f4e3bf;
+  padding: 3px 6px;
+  font-size: 10px;
+}
+.game-menu article p { color: #cdd3c9; font-size: 12px; padding: 10px 12px 0; }
+.game-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  min-height: 40px;
+  margin: 9px 9px 10px;
+  padding: 5px 8px;
+  border: 1px solid #c5a87756;
+  border-radius: 4px;
+  background: #10201c;
+  color: #ebcb94;
+}
+.game-menu button:hover { background: #31463b; border-color: #d4b783; }
+.game-menu button span { font-size: 11px; flex-shrink: 0; }
+.game-menu button code { font: 12px system-ui,sans-serif; text-align: left; }
+.copy-receipt { min-height: 21px; margin-top: 10px; color: #f0dab1; font-size: 12px; }
+
+@media (max-width:686px) {
+  .room-shell .match-head { min-height: 63px; padding: 7px 10px; border-radius: 7px; }
+  .match-title h1 { font-size: clamp(20px, 6vw, 26px); }
+  .match-title .scene-sigil { width: 29px; }
+  .match-title p { font-size: 10px; }
+  .match-tools .button { min-height: 33px; }
+  .lobby-layout .scene { min-height: 278px; }
+  .invitation-hero { min-height: 302px; background-position: center, 67% center; }
+  .game-menu { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .game-menu h2 { font-size: 22px; }
+  .game-menu article p { font-size: 11px; }
+}

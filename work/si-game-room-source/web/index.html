@@ -3,55 +3,123 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#141917">
+  <meta name="theme-color" content="#10221e">
+  <meta name="room-path" content="__ROOM_PATH__">
   <title>缘缘庄牌桌</title>
-  <script id="room-bootstrap">
-    document.addEventListener("DOMContentLoaded", () => {
-      const connection = document.querySelector("#connection");
-      function loadScript(attempt = 0) {
-        const script = document.createElement("script");
-        script.src = `/assets/app.js?load=${attempt}`;
-        script.onerror = () => {
-          script.remove();
-          connection.textContent = attempt < 4 ? "正在重试加载" : "请点击重新加载";
-          if (attempt < 4) setTimeout(() => loadScript(attempt + 1), 750 * (attempt + 1));
-        };
-        document.head.append(script);
-      }
-      const style = document.querySelector("#room-style");
-      function loadStyle(attempt = 0) {
-        if (style.sheet) return;
-        style.onerror = () => {
-          if (attempt < 4) setTimeout(() => loadStyle(attempt + 1), 750 * (attempt + 1));
-        };
-        style.href = `/assets/site.css?load=${attempt}`;
-      }
-      loadStyle();
-      loadScript();
-    }, { once: true });
-  </script>
-  <link id="room-style" rel="stylesheet" href="/assets/site.css">
+  <style id="room-critical">
+    html{color-scheme:dark;background:#10221e}
+    body.is-loading{margin:0;background:#10221e;color:#fff1d3;font-family:system-ui,sans-serif}
+    .is-loading .topbar,.is-loading #notice{display:none}
+    .is-loading #app{padding:0;max-width:none}
+    #room-loader{min-height:100vh;min-height:100svh;display:grid;place-content:center;justify-items:center;padding:24px;box-sizing:border-box;text-align:center;background:radial-gradient(ellipse at 50% 45%,#284638,#10221e 57%,#0b1818)}
+    .loading-tiles{display:flex;align-items:center;justify-content:center;width:132px;height:100px;isolation:isolate;margin-bottom:18px}
+    .loading-tiles i{display:grid;place-items:center;width:44px;height:65px;border:1px solid #b39b69;background:repeating-linear-gradient(45deg,#355445 0 2px,#2b453a 2px 5px);border-radius:6px;box-shadow:inset 0 0 0 4px #263d34,0 7px 15px #07131170;color:#dfc490;font:24px Georgia,serif}
+    .loading-tiles i:first-child{transform:translate(9px,4px) rotate(-18deg)}
+    .loading-tiles i:last-child{transform:translate(-9px,4px) rotate(18deg)}
+    .loading-tiles i:nth-child(2){z-index:1;background:#823d30;color:#ffebce;box-shadow:inset 0 0 0 3px #823d30,inset 0 0 0 4px #ca9e69;animation:lift 1.8s ease-in-out infinite}
+    #room-loader h1{margin:0 0 12px;font:600 36px/1.25 "Songti SC",SimSun,serif;letter-spacing:.1em}
+    #room-loader p{min-height:1.6em;margin:0;color:#d2ceba;font:14px/1.6 system-ui,sans-serif}
+    .loading-track{margin:24px 0 14px;height:2px;width:126px;background:#455849;overflow:hidden}
+    .loading-track::after{content:"";display:block;width:45%;height:100%;background:#ecc885;animation:travel 1.65s ease-in-out infinite}
+    #load-retry{background:transparent;color:#e3c793;border:1px solid #6d745e;border-radius:5px;padding:8px 17px;font:inherit}
+    #load-retry[hidden]{display:none}
+    @keyframes lift{50%{transform:translateY(-6px)}} @keyframes travel{from{transform:translateX(-105%)}to{transform:translateX(225%)}}
+    @media(prefers-reduced-motion:reduce){.loading-tiles i:nth-child(2),.loading-track::after{animation:none}}
+  </style>
 </head>
-<body>
+<body class="is-loading">
   <header class="topbar">
     <div class="topbar-inner">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">祀</span>
-        <span>缘缘庄</span>
-      </div>
-      <div class="topbar-meta">
-        <span id="top-room" class="room-mark" hidden></span>
-        <span id="connection" class="connection" data-status="waiting" role="status">连接中</span>
-      </div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">祀</span><span>缘缘庄</span></div>
+      <div class="topbar-meta"><span id="top-room" class="room-mark" hidden></span>
+        <span id="connection" class="connection" data-status="waiting" role="status">连接中</span></div>
     </div>
   </header>
   <main id="app" class="shell">
-    <section class="initial panel">
-      <h1>正在入桌</h1>
-      <p>正在读取牌桌资料，连接不稳时会自动重试。</p>
-      <p><a href="">重新加载牌桌</a></p>
+    <section id="room-loader" aria-labelledby="load-title">
+      <div class="loading-tiles" aria-hidden="true"><i>♠</i><i>祀</i><i>萬</i></div>
+      <h1 id="load-title">正在入桌</h1>
+      <p id="load-message" role="status">正在连接缘缘庄…</p>
+      <div class="loading-track" aria-hidden="true"></div>
+      <button id="load-retry" type="button" hidden>立即重试</button>
+      <noscript>请在支持 JavaScript 的浏览器里打开群邀请。</noscript>
     </section>
   </main>
   <div id="notice" class="notice" role="status" hidden></div>
+  <script id="room-bootstrap">
+    (() => {
+      const retry = document.querySelector("#load-retry");
+      const message = document.querySelector("#load-message");
+      const canonical = document.querySelector('meta[name="room-path"]').content;
+      if (/^\/r\/[a-f0-9]{16}\/$/.test(canonical) && location.pathname !== canonical) {
+        try { history.replaceState(null, "", canonical); } catch {}
+      }
+      const assets = new Map();
+      const queued = new Set();
+      function say(text, slow = false) {
+        message.textContent = text;
+        retry.hidden = !slow;
+      }
+      function wake() {
+        for (const again of [...queued]) again();
+        window.dispatchEvent(new Event("room-retry"));
+      }
+      retry.addEventListener("click", wake);
+      window.addEventListener("online", wake);
+      window.addEventListener("offline", () => say("网络已断开，恢复后会自动入桌。", true));
+
+      function load(file, isScript = false) {
+        if (assets.has(file)) return assets.get(file);
+        const result = new Promise(resolve => {
+          const slot = document.createComment(file);
+          document.head.append(slot);
+          let attempts = 0;
+          function attempt() {
+            attempts++;
+            const node = document.createElement(isScript ? "script" : "link");
+            const url = "/assets/" + file + (attempts > 1 ? "?retry=" + attempts : "");
+            if (isScript) node.src = url;
+            else { node.rel = "stylesheet"; node.href = url; }
+            const limit = setTimeout(failed, 10000);
+            function finish() {
+              clearTimeout(limit);
+              node.onload = node.onerror = null;
+            }
+            function failed() {
+              finish();
+              node.remove();
+              say("资源加载较慢，正在自动重试…", true);
+              const timer = setTimeout(again, Math.min(8000, 600 * 2 ** Math.min(attempts, 4)));
+              function again() {
+                clearTimeout(timer);
+                if (queued.delete(again)) attempt();
+              }
+              queued.add(again);
+            }
+            node.onload = () => { finish(); resolve(); };
+            node.onerror = failed;
+            slot.before(node);
+          }
+          attempt();
+        });
+        assets.set(file, result);
+        return result;
+      }
+
+      const common = [load("site.css"), load("salon.css")];
+      const themes = {holdem:"poker-ui.css", landlord:"poker-ui.css", sichuan:"sichuan-ui.css", kingdoms:"kingdoms-ui.css"};
+      window.roomEntry = {
+        say,
+        async prepare(kind) {
+          say("牌桌已连接，正在布置桌面…");
+          await Promise.all(common);
+          if (themes[kind]) await load(themes[kind]);
+        }
+      };
+      setTimeout(() => { if (message.isConnected) retry.hidden = false; }, 6500);
+      load("app.js", true);
+      if ("serviceWorker" in navigator) navigator.serviceWorker.register("/room-worker.js").catch(() => {});
+    })();
+  </script>
 </body>
 </html>

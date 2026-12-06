@@ -843,6 +843,7 @@ class NativeClient:
                 "starting", "resuming", "authenticating",
                 "queued", "running", "awaiting_scan", "awaiting_approval", "succeeded",
                 "expired", "failed", "rejected", "cancelled", "needs_login", "needs_review",
+                "approval_required", "challenge_required",
             }
             or not isinstance(value.get("createdAt"), str)
             or not isinstance(value.get("updatedAt"), str)
@@ -857,20 +858,36 @@ class NativeClient:
             raise NativeAPIError(502)
         return value
 
-    async def start_login(self, key, *, force_qr=False):
+    async def start_login(
+        self, key, *, force_qr=False, saved_device_only=False, computer_name=None,
+        timeout_seconds=900, refresh_qr=True,
+    ):
+        if force_qr and saved_device_only:
+            raise ValueError("Cannot require both a QR and a saved device")
+        strategy = "saved-device" if saved_device_only else "qr" if force_qr else "auto"
+        payload = {
+            "strategy": strategy,
+            "allowQr": not saved_device_only, "forceQr": force_qr, "timeoutSeconds": timeout_seconds,
+            "qrRefresh": {"mode": "auto", "maxRefreshes": 3} if refresh_qr else {"mode": "manual", "maxRefreshes": 0},
+        }
+        if computer_name is not None:
+            payload["computerName"] = computer_name
         value = await self._request(
             "POST", self.prefix + "/login-attempts", expected_status=202,
-            headers={"Idempotency-Key": key}, json={
-                "strategy": "qr" if force_qr else "auto",
-                "allowQr": True, "forceQr": force_qr, "timeoutSeconds": 900,
-                "qrRefresh": {"mode": "auto", "maxRefreshes": 3},
-            },
+            headers={"Idempotency-Key": key}, json=payload,
         )
         return self._login_operation(value)
 
     async def login_status(self, operation_id):
         value = await self._request(
             "GET", self.prefix + "/login-attempts/" + quote(operation_id, safe=""),
+            expected_status=200,
+        )
+        return self._login_operation(value, operation_id)
+
+    async def cancel_login(self, operation_id):
+        value = await self._request(
+            "POST", self.prefix + "/login-attempts/" + quote(operation_id, safe="") + "/cancel",
             expected_status=200,
         )
         return self._login_operation(value, operation_id)

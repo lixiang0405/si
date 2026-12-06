@@ -2,19 +2,41 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#141917">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101a19">
   <title>群聊邀请 · 缘缘庄牌桌</title>
   <link rel="stylesheet" href="/assets/site.css">
+  <link rel="stylesheet" href="/assets/salon.css">
+  <script src="/assets/invitation.js" defer></script>
 </head>
 <body class="invite-page">
-  <main class="invite-frame">
-    <div class="invite-art" aria-hidden="true"></div>
-    <div class="invite-copy">
-      <div class="brand invite-brand"><span class="brand-mark" aria-hidden="true">祀</span>缘缘庄</div>
-      <h1>从群聊打开邀请</h1>
-      <p>用祀发到群里的牌桌链接入座。邀请过期后，可以回原群开一张新桌。</p>
-    </div>
+  <main class="invitation">
+    <header class="invitation-hero">
+      <span class="brand-mark" aria-hidden="true">祀</span>
+      <div class="invitation-title">
+        <h1>缘缘庄</h1>
+        <p>选一桌，复制开桌指令到 QQ 或微信群。<br>点祀发回的邀请入席。</p>
+      </div>
+    </header>
+    <section class="game-menu" aria-label="群聊开桌指令">
+      <article class="menu-landlord">
+        <div class="menu-poster"><span>三人桌</span><h2>斗地主</h2></div>
+        <p>一副牌 · 经典叫分</p><button type="button" data-command="/斗地主 开桌" aria-label="复制斗地主开桌指令"><code>/斗地主 开桌</code><span>复制</span></button>
+      </article>
+      <article class="menu-holdem">
+        <div class="menu-poster"><span>2–8 人桌</span><h2>德州扑克</h2></div>
+        <p>无限注 · 五手决胜</p><button type="button" data-command="/德州 开桌" aria-label="复制德州开桌指令"><code>/德州 开桌</code><span>复制</span></button>
+      </article>
+      <article class="menu-sichuan">
+        <div class="menu-poster"><span>四人桌</span><h2>川麻</h2></div>
+        <p>换三张 · 血战到底</p><button type="button" data-command="/川麻 开桌" aria-label="复制川麻开桌指令"><code>/川麻 开桌</code><span>复制</span></button>
+      </article>
+      <article class="menu-kingdoms">
+        <div class="menu-poster"><span>2–8 人桌</span><h2>三国杀</h2></div>
+        <p>选将组阵 · 多种桌型</p><button type="button" data-command="/三国杀 开桌" aria-label="复制三国杀开桌指令"><code>/三国杀 开桌</code><span>复制</span></button>
+      </article>
+    </section>
+    <p id="copy-receipt" class="copy-receipt" role="status" aria-live="polite"></p>
   </main>
 </body>
 </html>

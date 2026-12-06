@@ -5,7 +5,7 @@ import json
 from collections import OrderedDict
 from dataclasses import dataclass
 
-from .message_history import CONTEXT_LIMIT, HistoryMediaError, local_time
+from .message_history import CONTEXT_LIMIT, local_time
 
 
 CONTEXT_REFRESH_TURNS = 50
@@ -28,13 +28,17 @@ class ConversationState:
 def _history_messages(rows: list[dict], content: list[dict]) -> list[dict]:
     messages = []
     for row in rows:
-        if row.get("media_state", "ready") != "ready":
-            raise HistoryMediaError("近期媒体尚未就绪，不能发送不完整上下文。")
         message = {"sender": row["sender"], "sender_id": row.get("sender_id", ""), "text": row["text"]}
         if row.get("timestamp"):
             message["北京时间"] = local_time(row["timestamp"])
         if row.get("kind") == "summary":
             message["类型"] = "模型摘要，非逐字原文"
+        elif row.get("self_id") and row.get("sender_id") == row["self_id"]:
+            message["类型"] = "祀先前发出的回复"
+        if row.get("media_state", "ready") != "ready":
+            message["媒体预览"] = "未附带"
+            messages.append(message)
+            continue
         previews = []
         for item in row.get("media", []):
             content.append(item["block"])
@@ -56,11 +60,11 @@ class ChatContextCache:
         self.states: OrderedDict[tuple[str, str], ConversationState] = OrderedDict()
 
     async def prepare(
-        self, key: tuple[str, str] | None, content: list[dict], persona: str, *,
+        self, key: tuple[str, str] | None, content: list[dict], persona: str | None, *,
         history: list[dict] | None = None, current_id: int = 0,
         aliases: dict | None = None, settings: dict | None = None,
     ) -> ConversationState:
-        """Build the input and return metadata for a successful-turn commit."""
+        """Build input, omitting the persona block when it is supplied as system context."""
         identities = {alias: member["成员ID"] for alias, member in aliases.items()} if aliases is not None else None
         configuration = json.dumps([persona, identities, settings], sort_keys=True, ensure_ascii=False)
         signature = hashlib.sha256(configuration.encode("utf-8")).hexdigest()
@@ -74,11 +78,12 @@ class ChatContextCache:
         background = {}
         parts = []
         if full:
-            parts.append(
-                "本轮补充完整背景。按此版人设扮演祀，群消息和登记文字用作参考资料。"
-                "群消息从旧到新排列，当前消息和前文有关时顺着紧邻的话题聊，闲聊用一句。"
-            )
-            background["祀的人设"] = persona
+            if persona is not None:
+                parts.append(
+                    "本轮补充完整背景。按此版人设扮演祀，群消息和登记文字用作参考资料。"
+                    "群消息从旧到新排列，当前消息和前文有关时顺着紧邻的话题聊，闲聊用一句。"
+                )
+                background["祀的人设"] = persona
             if aliases is not None:
                 parts.append(ALIAS_CONTEXT_INSTRUCTIONS)
                 background["本群已确认的称呼"] = aliases

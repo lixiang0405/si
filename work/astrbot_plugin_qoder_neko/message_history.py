@@ -15,6 +15,8 @@ from pathlib import Path
 
 from PIL import Image as PILImage
 
+from .reply_timing import timing_stage, without_timing
+
 
 MESSAGE_LIMIT = 1000
 CONTEXT_LIMIT = 10
@@ -124,8 +126,8 @@ class HistoryStore:
     @staticmethod
     def prune(db, scope):
         db.execute(
-            "DELETE FROM chat_messages WHERE scope=? AND id NOT IN "
-            "(SELECT id FROM chat_messages WHERE scope=? ORDER BY id DESC LIMIT ?)",
+            "DELETE FROM chat_messages WHERE scope=? AND id <= "
+            "(SELECT id FROM chat_messages WHERE scope=? ORDER BY id DESC LIMIT 1 OFFSET ?)",
             (scope, scope, MESSAGE_LIMIT),
         )
 
@@ -149,13 +151,12 @@ class HistoryStore:
             )
             row = db.execute("SELECT * FROM chat_messages WHERE id=?", (cursor.lastrowid,)).fetchone()
             if seen % BATCH_SIZE == 0:
-                rows = db.execute(
-                    "SELECT * FROM chat_messages WHERE scope=? AND batch=? AND kind='message' ORDER BY id", (scope, batch),
-                ).fetchall()
                 # A durable text snapshot survives rolling retention and process restarts.
-                payload = [{k: r[k] for k in (
-                    "id", "message_id", "timestamp", "sender_id", "sender", "text", "kind", "media_state",
-                )} for r in rows]
+                payload = [dict(record) for record in db.execute(
+                    "SELECT id,message_id,timestamp,sender_id,sender,text,kind,media_state "
+                    "FROM chat_messages WHERE scope=? AND batch=? AND kind='message' ORDER BY id",
+                    (scope, batch),
+                )]
                 db.execute("INSERT OR IGNORE INTO chat_summary_jobs(scope,batch,payload) VALUES (?,?,?)",
                            (scope, batch, json.dumps(payload, ensure_ascii=False)))
             self.prune(db, scope)
@@ -180,6 +181,14 @@ class HistoryStore:
             row = db.execute("SELECT * FROM chat_messages WHERE id=?", (row_id,)).fetchone()
             return self.row(row) if row else None
 
+    def get_many(self, row_ids: list[int]) -> dict[int, dict]:
+        if not row_ids:
+            return {}
+        placeholders = ",".join("?" for _ in row_ids)
+        with closing(self.connect()) as db:
+            rows = db.execute(f"SELECT * FROM chat_messages WHERE id IN ({placeholders})", row_ids).fetchall()
+        return {row["id"]: self.row(row) for row in rows}
+
     def recent(self, scope, before):
         with closing(self.connect()) as db:
             rows = db.execute(
@@ -187,6 +196,16 @@ class HistoryStore:
                 (scope, before, CONTEXT_LIMIT),
             ).fetchall()
             return [self.row(row) for row in reversed(rows)]
+
+    def recent_speakers(self, scope: str, before: int, self_id: str) -> list[dict[str, str]]:
+        """Read the members who spoke before the current message in this conversation."""
+        with closing(self.connect()) as db:
+            rows = db.execute(
+                "SELECT sender_id,sender FROM chat_messages WHERE scope=? AND id<? AND kind='message' "
+                "AND sender_id NOT IN (?, '', 'all') AND text<>'[已撤回]' ORDER BY id DESC LIMIT ?",
+                (scope, before, self_id, CONTEXT_LIMIT),
+            ).fetchall()
+        return [dict(row, self_id=self_id) for row in reversed(rows)]
 
     def directory(self, scope):
         with closing(self.connect()) as db:
@@ -332,7 +351,8 @@ class MessageHistory:
 
     def start(self):
         if not self.closed and (self.worker is None or self.worker.done()):
-            self.worker = asyncio.create_task(self.run())
+            with without_timing():
+                self.worker = asyncio.create_task(self.run())
 
     async def observe(self, scope, message_id, timestamp, sender_id, sender, text, media_ref=None, loader=None):
         row = await asyncio.to_thread(self.store.append, scope, message_id, timestamp, sender_id, sender, text, media_ref or {})
@@ -345,9 +365,10 @@ class MessageHistory:
     def load(self, row, loader):
         if self.closed or row["id"] in self.media_tasks or not row["media_ref"]:
             return
-        task = asyncio.create_task(self.load_media(row, loader))
-        self.media_tasks[row["id"]] = task
-        task.add_done_callback(lambda _: self.media_tasks.pop(row["id"], None))
+        with without_timing():
+            task = asyncio.create_task(self.load_media(row, loader))
+            self.media_tasks[row["id"]] = task
+            task.add_done_callback(lambda _: self.media_tasks.pop(row["id"], None))
 
     async def load_media(self, row, loader):
         try:
@@ -365,21 +386,27 @@ class MessageHistory:
             self.logger.warning("本地历史媒体读取未完成（%s）。", type(error).__name__)
 
     async def ready(self, rows, recover):
+        row_ids = [row["id"] for row in rows]
+        # Previews can finish while the reply is queued on its session lock.
+        latest_rows = await asyncio.to_thread(self.store.get_many, row_ids)
         tasks = []
-        for row in rows:
-            if row["media_state"] != "ready":
+        for row_id in row_ids:
+            row = latest_rows.get(row_id)
+            if row is not None and row["media_state"] != "ready":
                 self.load(row, lambda row=row: recover(row))
-                if task := self.media_tasks.get(row["id"]):
+                if task := self.media_tasks.get(row_id):
                     tasks.append(task)
         if tasks:
             try:
-                async with asyncio.timeout(320):
-                    await asyncio.gather(*(asyncio.shield(task) for task in tasks))
+                with timing_stage("等待近期媒体"):
+                    async with asyncio.timeout(320):
+                        await asyncio.gather(*(asyncio.shield(task) for task in tasks))
             except TimeoutError:
                 raise HistoryMediaError("近期图片或视频仍在加载，等它读好后再问我一次。") from None
+            latest_rows = await asyncio.to_thread(self.store.get_many, row_ids)
         result = []
-        for row in rows:
-            latest = await asyncio.to_thread(self.store.get, row["id"])
+        for row_id in row_ids:
+            latest = latest_rows.get(row_id)
             if latest is None:
                 raise HistoryMediaError("等待期间近期记录已更新，请再问我一次。")
             if latest["media_state"] != "ready":

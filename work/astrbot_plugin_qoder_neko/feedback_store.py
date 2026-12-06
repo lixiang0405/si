@@ -1,5 +1,6 @@
 """Durable feedback queue shared by the bot's group and private commands."""
 
+import builtins
 import json
 import sqlite3
 import time
@@ -10,6 +11,8 @@ from .reply_texts import si_reply
 
 FEEDBACK_MODEL = "gpt-6.2-sol"
 FEEDBACK_EFFORT = "max"
+DISCARDABLE_STATES = ("queued", "running", "failed", "interrupted")
+CONFIRMABLE_TICKET = "(status = 'completed' OR (status = 'rejected' AND discarded_at IS NOT NULL))"
 RELEASE_ACTIVE = "EXISTS (SELECT 1 FROM feedback_releases WHERE status IN ('queued', 'running'))"
 
 
@@ -54,6 +57,7 @@ class FeedbackStore:
                     started_at REAL,
                     progress TEXT,
                     progress_at REAL,
+                    discarded_at REAL,
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL,
                     UNIQUE (platform, group_id, message_id)
@@ -73,6 +77,7 @@ class FeedbackStore:
                 ("additional_write_dirs", "TEXT NOT NULL DEFAULT '[]'"),
                 ("modified_source_dirs", "TEXT NOT NULL DEFAULT '[]'"),
                 ("started_at", "REAL"), ("progress", "TEXT"), ("progress_at", "REAL"),
+                ("discarded_at", "REAL"),
             ):
                 if column not in columns:
                     db.execute(f"ALTER TABLE feedback ADD COLUMN {column} {sql_type}")
@@ -168,6 +173,13 @@ class FeedbackStore:
             row = db.execute("SELECT * FROM feedback WHERE id = ?", (ticket_id,)).fetchone()
             return dict(row) if row else None
 
+    def list_for_confirmation(self) -> builtins.list[dict]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                f"SELECT * FROM feedback WHERE {CONFIRMABLE_TICKET} ORDER BY id DESC LIMIT 50"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def set_model(self, ticket_id: int, model: str | None, effort: str | None) -> bool:
         return self._change(
             """
@@ -210,6 +222,21 @@ class FeedbackStore:
             (reviewer, reason[: self.RESULT_LIMIT], time.time(), ticket_id),
         )
 
+    def discard(self, ticket_id: int, reviewer: str, *, stopping: bool) -> bool:
+        # Use the existing non-deployable state for closed tickets, including after a plugin rollback.
+        # Keep an active run in the queue until its worker has finished cleanup.
+        now = time.time()
+        return self._change(
+            """
+            UPDATE feedback SET
+                status = CASE WHEN status = 'running' AND ? THEN 'running' ELSE 'rejected' END,
+                reviewer = CASE WHEN discarded_at IS NULL THEN ? ELSE reviewer END,
+                discarded_at = COALESCE(discarded_at, ?), updated_at = ?
+            WHERE id = ? AND status IN (?, ?, ?, ?) AND release_id IS NULL
+            """,
+            (stopping, reviewer, now, now, ticket_id, *DISCARDABLE_STATES),
+        )
+
     def claim_next(self) -> dict | None:
         now = time.time()
         with closing(self._connect()) as db, db:
@@ -249,7 +276,8 @@ class FeedbackStore:
             raise ValueError("Invalid feedback run completion status")
         return self._change(
             """
-            UPDATE feedback SET status = ?, result = ?, updated_at = ?,
+            UPDATE feedback SET status = CASE WHEN discarded_at IS NULL THEN ? ELSE 'rejected' END,
+                result = CASE WHEN discarded_at IS NULL THEN ? ELSE result END, updated_at = ?,
                 modified_source_dirs = COALESCE(?, modified_source_dirs)
             WHERE id = ? AND status = 'running'
             """,
@@ -269,7 +297,10 @@ class FeedbackStore:
     def recover(self) -> int:
         with closing(self._connect()) as db, db:
             return db.execute(
-                "UPDATE feedback SET status = 'interrupted', updated_at = ? WHERE status = 'running'",
+                """
+                UPDATE feedback SET status = CASE WHEN discarded_at IS NULL THEN 'interrupted' ELSE 'rejected' END,
+                    updated_at = ? WHERE status = 'running'
+                """,
                 (time.time(),),
             ).rowcount
 
@@ -289,9 +320,9 @@ class FeedbackStore:
 
     def confirm(self, ticket_id: int, revision: float | None = None) -> bool:
         return self._change(
-            """
+            f"""
             UPDATE feedback SET confirmed_at = COALESCE(confirmed_at, ?)
-            WHERE id = ? AND status = 'completed' AND release_id IS NULL
+            WHERE id = ? AND {CONFIRMABLE_TICKET} AND release_id IS NULL
               AND (? IS NULL OR updated_at = ?)
             """,
             (time.time(), ticket_id, revision, revision),
@@ -313,7 +344,9 @@ class FeedbackStore:
             if db.execute(f"SELECT {RELEASE_ACTIVE}").fetchone()[0]:
                 raise FeedbackReleaseError(si_reply("已有一批在部署。发 /反馈 部署状态 查看。"))
             if db.execute("SELECT 1 FROM feedback WHERE status IN ('queued', 'running') LIMIT 1").fetchone():
-                raise FeedbackReleaseError(si_reply("还有工单在修复，等这一轮结束再部署。"))
+                raise FeedbackReleaseError(
+                    si_reply("还有工单在修复，等这一轮结束再部署。") + "如需结束修复，发 /反馈 删除 编号。"
+                )
             rows = db.execute(
                 """
                 SELECT id, status, confirmed_at FROM feedback WHERE workspace = ?
@@ -324,7 +357,10 @@ class FeedbackStore:
             blocked = [f"#{row['id']}" for row in rows if row["status"] != "completed" or row["confirmed_at"] is None]
             if blocked:
                 numbers = "、".join(blocked[:10]) + ("等" if len(blocked) > 10 else "")
-                raise FeedbackReleaseError(si_reply("请先修完并确认工单 {numbers}。", numbers=numbers))
+                message = si_reply("请先修完并确认工单 {numbers}。", numbers=numbers)
+                if any(row["status"] != "completed" for row in rows):
+                    message += "失败或中断的修复也可以用 /反馈 删除 编号 结束。"
+                raise FeedbackReleaseError(message)
             if not rows:
                 raise FeedbackReleaseError(si_reply("当前没有已确认、待部署的工单。"))
             batch = db.execute(

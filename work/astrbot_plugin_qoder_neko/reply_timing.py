@@ -57,11 +57,18 @@ def message_time(event) -> float | None:
                 return parsed.timestamp()
         except (ValueError, OverflowError, OSError):
             pass
-    try:
-        value = float(getattr(event.message_obj, "timestamp", 0))
-        return value if math.isfinite(value) and value > 0 else None
-    except (TypeError, ValueError, OverflowError, OSError):
-        return None
+    timestamps = (getattr(event.message_obj, "timestamp", 0),)
+    if isinstance(raw, dict) and event.get_platform_name() == "aiocqhttp":
+        # AstrBot stamps the converted event after resolving mentions and quotes.
+        timestamps = (raw.get("time"), *timestamps)
+    for timestamp in timestamps:
+        try:
+            value = float(timestamp)
+        except (TypeError, ValueError, OverflowError, OSError):
+            continue
+        if math.isfinite(value) and value > 0:
+            return value
+    return None
 
 
 class ReplyTiming:

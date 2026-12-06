@@ -1,0 +1,11 @@
+[Unit]
+Description=Private local control socket for QQ recovery
+
+[Socket]
+ListenStream=/run/sibot-qq-private-login.sock
+SocketGroup=sibot
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

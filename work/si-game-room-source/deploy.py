@@ -25,9 +25,18 @@ from urllib.parse import urlsplit
 
 SOURCE = Path(__file__).resolve().parent
 SERVICE = "sibot-game.service"
+HTTPS_SERVICE = "sibot-game-https.service"
 WEB_TYPES = {".html", ".css", ".js", ".webp", ".png", ".jpg", ".jpeg", ".svg", ".ico", ".woff", ".woff2"}
-REQUIRED = {"server.py", "certificates.py", "holdem.py", "sichuan.py", "kingdoms.py",
-            "card_catalog.py", "web/index.html", "web/invite.html", "web/assets/app.js", "web/assets/site.css"}
+ROOM_ASSETS = ("assets/app.js", "assets/site.css", "assets/salon.css", "assets/poker-ui.css",
+               "assets/sichuan-ui.css", "assets/kingdoms-ui.css", "assets/invitation.js", "room-worker.js",
+               "assets/crane-felt.webp", "assets/landlord-paper.webp", "assets/jade-bamboo.webp",
+               "assets/war-map.webp", "assets/war-standard.webp", "assets/court-j.webp",
+               "assets/court-q.webp", "assets/court-k.webp")
+REQUIRED = {"server.py", "certificates.py", "holdem.py", "sichuan.py", "kingdoms.py", "landlord.py",
+            "card_catalog.py", "web/index.html", "web/invite.html", "web/assets/app.js", "web/assets/site.css",
+            "web/assets/inn-night.webp", "web/assets/landlord-scene.webp", "web/assets/landlord-flare.webp",
+            "web/assets/joker-red.webp", "web/assets/joker-black.webp"}
+REQUIRED.update("web/" + name for name in ROOM_ASSETS)
 
 
 class DeploymentError(RuntimeError):
@@ -136,10 +145,11 @@ def restore_runtime(previous, runtime):
 class SystemdService:
     def __init__(self, live):
         self.live = live
+        self.resume_https = False
 
     @staticmethod
-    def command(*arguments):
-        result = subprocess.run(["systemctl", *arguments, SERVICE], stdin=subprocess.DEVNULL,
+    def command(*arguments, unit=SERVICE):
+        result = subprocess.run(["systemctl", *arguments, unit], stdin=subprocess.DEVNULL,
                                 capture_output=True, text=True, timeout=45)
         if result.returncode:
             detail = (result.stderr or result.stdout).strip()
@@ -148,15 +158,21 @@ class SystemdService:
 
     def preflight(self):
         properties = dict(line.split("=", 1) for line in self.command(
-            "show", "--property=WorkingDirectory,ActiveState").splitlines() if "=" in line)
+            "show", "--property=WorkingDirectory,ActiveState,RequiredBy,BoundBy,ConsistsOf").splitlines() if "=" in line)
         if properties.get("WorkingDirectory") != str(self.live) or properties.get("ActiveState") != "active":
             raise DeploymentError("小游戏服务的工作目录不匹配或当前未运行，未执行切换。")
+        dependents = set(" ".join(properties.get(key, "") for key in ("RequiredBy", "BoundBy", "ConsistsOf")).split())
+        if HTTPS_SERVICE in dependents:
+            state = self.command("show", "--property=ActiveState", "--value", unit=HTTPS_SERVICE)
+            self.resume_https = state.strip() == "active"
 
     def stop(self):
         self.command("stop")
 
     def start(self):
         self.command("start")
+        if self.resume_https:
+            self.command("start", unit=HTTPS_SERVICE)
 
 
 @contextmanager
@@ -193,7 +209,7 @@ async def verify_online(live, expected, backend, require_ready):
     if any(current[key] != expected[key] for key in ("url", "origin", "secret")):
         raise DeploymentError("服务重启后邀请地址或桥接凭据发生变化。")
     expected_assets = {name: hashlib.sha256((live / "web" / name).read_bytes()).hexdigest()
-                       for name in ("assets/app.js", "assets/site.css")}
+                       for name in (ROOM_ASSETS if require_ready else ("assets/app.js", "assets/site.css"))}
     timeout = aiohttp.ClientTimeout(total=4)
     # Public and backend checks never receive the bridge Authorization header.
     async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as client:
@@ -223,7 +239,7 @@ def wait_online(live, expected, backend, run_dir, require_ready=True):
             result = subprocess.run(
                 [sys.executable, "-B", str(Path(__file__).resolve()), "--_verify-live", str(live)],
                 input=json.dumps({"expected": expected, "backend": backend, "require_ready": require_ready}),
-                capture_output=True, text=True, timeout=25,
+                capture_output=True, text=True, timeout=40,
             )
             label = "live" if require_ready else "rollback"
             (run_dir / f"{label}-check-{attempt + 1}.log").write_text(result.stdout + result.stderr, encoding="utf-8")
@@ -390,10 +406,20 @@ async def verify_http(tree, work):
                 if response.status != 200:
                     raise DeploymentError("候选桥接建桌失败。")
                 invitation = urlsplit((await response.json())["link"]).path
-            async with client.get(public_url + invitation, allow_redirects=False) as response:
-                if response.status != 303:
-                    raise DeploymentError("候选邀请跳转失败。")
-                room_path = response.headers["Location"]
+            async with client.get(public_url + invitation, allow_redirects=False,
+                                  headers={"Accept": "text/html"}) as response:
+                page = await response.text()
+                room_path = response.headers.get("Content-Location", "")
+                if response.status != 200 or not re.fullmatch(r"/r/[a-f0-9]{16}/", room_path):
+                    raise DeploymentError("候选邀请加载页返回失败。")
+                if f'content="{room_path}"' not in page or 'id="room-loader"' not in page:
+                    raise DeploymentError("候选邀请加载页缺少牌桌编号或加载界面。")
+                policy = response.headers.get("Content-Security-Policy", "")
+                for tag, element in (("style", "room-critical"), ("script", "room-bootstrap")):
+                    block = re.search(fr'<{tag} id="{element}">([\s\S]*?)</{tag}>', page)
+                    digest = base64.b64encode(hashlib.sha256(block[1].encode()).digest()).decode("ascii") if block else ""
+                    if not digest or f"'sha256-{digest}'" not in policy:
+                        raise DeploymentError(f"候选邀请加载页 CSP 校验失败：{element}")
                 key, cookie = next(iter(response.cookies.items()))
                 if not cookie["secure"] or not cookie["httponly"] or cookie["samesite"] != "Lax":
                     raise DeploymentError("候选席位 Cookie 校验失败。")
@@ -406,7 +432,7 @@ async def verify_http(tree, work):
                 digest = base64.b64encode(hashlib.sha256(script[1].encode()).digest()).decode("ascii")
                 if f"'sha256-{digest}'" not in response.headers.get("Content-Security-Policy", ""):
                     raise DeploymentError("候选首页引导脚本的 CSP 校验失败。")
-            for asset in ("assets/app.js", "assets/site.css"):
+            for asset in ROOM_ASSETS:
                 async with client.get(public_url + "/" + asset) as response:
                     if response.status != 200 or await response.read() != (tree / "web" / asset).read_bytes():
                         raise DeploymentError("候选网页资源下载失败。")

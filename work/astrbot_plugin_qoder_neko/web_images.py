@@ -38,6 +38,19 @@ SHORT_DRAW_REQUEST = re.compile(
     + r"(?:给我\s*)?画\s*(?:个|一[个张幅]|张|幅)?\s*(?:画|祀|我|你(?:自己)?)"
       r"(?:\s*(?:给我看看?|看看?|发我|发给我|看一下|吧|呗))?$",
 )
+PICTURE_REVISION = re.compile(
+    REQUEST_PREFIX
+    + r"(?P<requirements>(?:按(?:照)?|照着?|根据)\s*[^，,。！？!?\n]{0,30}?(?:要求|说的|意见)\s*[，,]?\s*)?"
+      r"(?:(?P<redraw>重画|重绘|重新\s*(?:画|绘制|生成))|(?:重新|再)\s*[PＰ][SＳ]?)"
+      r"\s*(?:[这那]张|一?[张幅])\s*(?:图片|图像|照片|图|画)?"
+      r"(?:[，,\s]*(?:给我(?:看看?)?|(?:发|传)(?:给我|我|过来|回来|出来|到群里)))?(?:吧|呗|呀|啊)?",
+    re.I,
+)
+EDIT_AND_SEND_PICTURE = re.compile(
+    REQUEST_PREFIX + r"(?:改|修|[PＰ])(?:好|完)(?:了|后)?[，,\s]*(?:重(?:新)?|再)?\s*(?:发|传)(?:送)?"
+    r"\s*(?:一?[张幅])?(?:这张|那张)?(?:图片|图像|照片|原图|图)(?:给我|过来|回来|出来)?(?:吧|呗|呀|啊)?",
+    re.I,
+)
 REQUEST_EXISTING = re.compile(
     REQUEST_PREFIX
     + r"(?:再|也)?\s*(?:能(?:不能)?|可不可以|能否)?\s*(?:直接)?\s*(?:去|到|在|从)?\s*(?:网上|上网|网络上|互联网上)?\s*"
@@ -207,6 +220,15 @@ def picture_delivery_question(prompt: str) -> bool:
     return bool(DELIVERY_QUESTION.fullmatch(prompt.strip(" ，,。！？!?：:；;")))
 
 
+def picture_revision(prompt: str) -> tuple[str, bool] | None:
+    """Return the revision action and whether the request refers to earlier requirements."""
+    if match := PICTURE_REVISION.fullmatch(prompt):
+        return ("redraw" if match["redraw"] else "edit"), bool(match["requirements"])
+    if EDIT_AND_SEND_PICTURE.fullmatch(prompt):
+        return "edit", False
+    return None
+
+
 def picture_request(prompt: str) -> tuple[str, str] | None:
     prompt = OMIT_IMAGE_SOURCE.sub("", prompt).rstrip(" ，,。！？!?：:；;")
     if SUPPRESS_IMAGE_DELIVERY.search(prompt) or SUPPRESS_PENDING_DELIVERY.search(prompt):
@@ -243,6 +265,8 @@ def picture_request(prompt: str) -> tuple[str, str] | None:
             continue
         if IMAGE_REPLACEMENT.fullmatch(clause):
             return "alternate", ""
+        if revision := picture_revision(clause):
+            return revision[0], clause
         if REFERENCE_REDRAW.match(clause):
             return "redraw", clause
         if IMAGE_EDIT.match(clause):

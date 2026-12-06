@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -116,20 +117,35 @@ class CodexSubscription:
         return args
 
     @timed_stage("Codex进程启动")
-    async def launch(self, args: list[str], directory: str, *, feedback_token: str | None = None):
+    async def launch(
+        self, args: list[str], directory: str, *, feedback_token: str | None = None, feedback: bool = False,
+    ):
         executable = await self.resolve_executable()
         env = {key: value for key, value in os.environ.items() if key.upper() in ENVIRONMENT}
         if feedback_token is not None:
             env[FEEDBACK_MCP_TOKEN] = feedback_token
             proxy_exclusions = next((env.pop(key) for key in list(env) if key.upper() == "NO_PROXY"), "")
             env["NO_PROXY"] = ",".join(part for part in (proxy_exclusions, "127.0.0.1", "localhost") if part)
+        process_group = feedback and os.name == "posix"
         try:
-            return await asyncio.create_subprocess_exec(
+            spawn = asyncio.create_subprocess_exec(
                 executable, *args, cwd=directory, env=env,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL, limit=4 * 1024 * 1024,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                start_new_session=process_group,
             )
+            if not feedback:
+                return await spawn
+            starting = asyncio.create_task(spawn)
+            try:
+                return await asyncio.shield(starting)
+            except asyncio.CancelledError:
+                # A stop can arrive after spawn but before asyncio hands back the process.
+                (proc,) = await asyncio.gather(starting, return_exceptions=True)
+                if isinstance(proc, asyncio.subprocess.Process):
+                    await close_process(proc, process_group=process_group)
+                raise
         except OSError:
             raise CodexError(si_reply("本机 Codex CLI 启动失败。")) from None
 
@@ -337,7 +353,10 @@ class CodexSubscription:
                         args += ["resume", *image_args, resume_thread]
                     else:
                         args += image_args
-                proc = await self.launch([*args, "-"], str(working_directory), feedback_token=feedback_token)
+                feedback = workspace is not None
+                proc = await self.launch(
+                    [*args, "-"], str(working_directory), feedback_token=feedback_token, feedback=feedback,
+                )
                 response = ""
                 thread_id = ""
                 complete = False
@@ -396,12 +415,31 @@ class CodexSubscription:
                 except (OSError, ValueError):
                     raise CodexError(si_reply("本机 Codex 暂时没有完成回复。")) from None
                 finally:
-                    await close_process(proc)
+                    if feedback:
+                        cleanup = asyncio.create_task(close_process(proc, process_group=os.name == "posix"))
+                        try:
+                            await asyncio.shield(cleanup)
+                        except asyncio.CancelledError:
+                            await cleanup
+                            raise
+                    else:
+                        await close_process(proc)
 
 
 @timed_stage("Codex进程回收")
-async def close_process(proc):
-    if proc.returncode is None:
+async def close_process(proc, *, process_group: bool = False):
+    if process_group and proc.returncode is None:
+        try:
+            proc.send_signal(signal.SIGINT)
+            await asyncio.wait_for(proc.wait(), timeout=2)
+        except (ProcessLookupError, TimeoutError):
+            pass
+    if process_group and (proc.returncode is None or not proc.stdout.at_eof()):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    elif proc.returncode is None:
         try:
             proc.kill()
         except ProcessLookupError:

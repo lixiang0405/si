@@ -23,6 +23,7 @@ RUN_KINDS = {"once", "daily", "weekdays", "weekly", "monthly"}
 REMINDER_COMMAND = re.compile(r"^/(?:提醒|待办)(?=$|[\s：:，,])")
 SETUP = re.compile(r"^(?:设置|设定|定|设|添加|加|建|建立|创建)(?:一个|一条|个|条)?(?:提醒|待办(?:事项)?)")
 POLITE = re.compile(r"^(?:(?:麻烦(?:你)?|请(?:你)?|能不能|能否|可以|我想(?:请|让)?|帮我|帮忙|你|给我|(?:现在|马上|立刻|立即)(?:就)?)[\s，,、]*)+")
+IMMEDIATE_WORD = re.compile(r"现在|马上|立刻|立即")
 REMIND = re.compile(r"(?:记得|别忘了|麻烦|请|帮忙|帮我|再)?(?:提醒|通知|叫|喊|让)(?:一下)?|(?<![A-Za-z0-9_])[@＠]")
 SELF_TARGET = re.compile(r"^我(?:自己|本人)?(?![们的爸妈哥姐弟妹叔姨舅家和同])")
 OTHER_TARGET = re.compile(r"^(?:他们|她们|他|她|ta|TA|大家|我们|我(?:的)?(?:爸爸?|妈妈?|哥哥?|姐姐?|弟弟?|妹妹?|叔叔?|姨姨?|舅舅?|家人|同事))")
@@ -33,7 +34,7 @@ DURATION = re.compile(
 )
 RECURRENCE = re.compile(
     rf"(?:(?P<monthly>每(?:个)?月)(?:的)?\s*"
-    rf"(?:(?P<month_day>{NUMBER}(?:\s*[号日]?\s*[、，,和及与]\s*{NUMBER})*)\s*[号日])?"
+    rf"(?:(?P<month_day>{NUMBER}(?:(?:\s*[号日]?\s*[、，,和及与]\s*|\s*[号日]\s*){NUMBER})*)\s*[号日])?"
     r"|(?P<weekly>每(?:个)?(?:周|星期|礼拜))\s*(?P<weekday>[一二三四五六日天1-7])?"
     r"|(?P<weekdays>每(?:个)?工作日|工作日)|(?P<daily>每天|每日))"
 )
@@ -85,6 +86,13 @@ def starts_with_time(text: str) -> bool:
 
 class ScheduleError(ValueError):
     """The requested schedule needs clarification."""
+
+
+class ClockRequired(ScheduleError):
+    def __init__(self, message: str, rest: str, *, allow_default: bool):
+        super().__init__(message)
+        self.rest = rest
+        self.allow_default = allow_default
 
 
 def _integer(value: str) -> int:
@@ -232,6 +240,8 @@ class ReminderRequest:
     error: str = ""
     target: str = ""
     immediate: bool = False
+    missing_clock: bool = False
+    allow_default_clock: bool = False
 
 
 def _once(value: datetime) -> ReminderSchedule:
@@ -263,6 +273,29 @@ def _clock(text: str, inherited_period: str = "") -> tuple[int, int, str] | None
     return hour, minute, TEMPORAL_TAIL.sub("", rest, count=1).lstrip(TRIM)
 
 
+def _required_clock(
+    text: str, prompt: str, default: tuple[int, int] | None, inherited_period: str = "",
+) -> tuple[int, int, str]:
+    if clock := _clock(text, inherited_period):
+        return clock
+    if default is not None:
+        if inherited_period:
+            hour, minute, _ = _clock(f"{default[0]}:{default[1]:02d}", inherited_period)
+            return hour, minute, text
+        return (*default, text)
+    raise ClockRequired(
+        si_reply(prompt), text, allow_default=inherited_period != "晚" and not starts_with_time(text),
+    )
+
+
+def clock_reply(text: str) -> tuple[int, int] | None:
+    text = text.translate(TIME_TRANSLATION).strip(TRIM)
+    if CLOCK.fullmatch(text):
+        hour, minute, _ = _clock(text)
+        return hour, minute
+    return None
+
+
 def _duration(match: re.Match) -> timedelta:
     if match["half_hour"]:
         return timedelta(minutes=30)
@@ -277,24 +310,24 @@ def _duration(match: re.Match) -> timedelta:
     return timedelta(minutes=amount) if unit.lower() in {"分", "分钟", "min"} else timedelta(seconds=amount)
 
 
-def _date_with_clock(text: str, now: datetime) -> tuple[datetime, str] | None:
+def _date_with_clock(
+    text: str, now: datetime, default_clock: tuple[int, int] | None,
+) -> tuple[datetime, str] | None:
     if match := RELATIVE_DATE.match(text):
         name = match["day"] or ""
         offset = _integer(match["offset"]) if match["offset"] else {"大后天": 3, "后天": 2}.get(name, int(name.startswith("明")))
         day = now.date() + timedelta(days=offset)
         inherited_period = "晚" if name.endswith("晚") else "早" if name.endswith(("早", "晨")) else ""
-        clock = _clock(text[match.end():].lstrip(TRIM), inherited_period)
-        if not clock:
-            raise ScheduleError(si_reply("具体几点提醒？比如明天早上 8 点。"))
-        hour, minute, rest = clock
+        hour, minute, rest = _required_clock(
+            text[match.end():].lstrip(TRIM), "具体几点提醒？比如明天早上 8 点。", default_clock, inherited_period,
+        )
         return _at(day, hour, minute), rest
 
     if match := WEEK_DATE.match(text):
-        clock = _clock(text[match.end():].lstrip(TRIM))
-        if not clock:
-            raise ScheduleError(si_reply("请补上几点提醒，比如下周一 09:00。"))
         weekday = _weekday(match["weekday"])
-        hour, minute, rest = clock
+        hour, minute, rest = _required_clock(
+            text[match.end():].lstrip(TRIM), "请补上几点提醒，比如下周一 09:00。", default_clock,
+        )
         week = match["week"]
         if week is None:
             schedule = ReminderSchedule("weekly", hour, minute, weekday=weekday)
@@ -304,10 +337,7 @@ def _date_with_clock(text: str, now: datetime) -> tuple[datetime, str] | None:
 
     if not (match := NUMERIC_DATE.match(text) or CALENDAR_DATE.match(text)):
         return None
-    clock = _clock(text[match.end():].lstrip(TRIM))
-    if not clock:
-        raise ScheduleError(si_reply("日期有了，具体几点提醒？"))
-    hour, minute, rest = clock
+    hour, minute, rest = _required_clock(text[match.end():].lstrip(TRIM), "日期有了，具体几点提醒？", default_clock)
     year_str, month_str, day_str = match["year"], match["month"], match["day"]
     day = _integer(day_str)
     relative = match.groupdict().get("relative_month")
@@ -330,7 +360,9 @@ def _date_with_clock(text: str, now: datetime) -> tuple[datetime, str] | None:
     raise ScheduleError(si_reply("这个日期无效，请检查月份和日号。"))
 
 
-def _schedule(text: str, now: datetime) -> tuple[ReminderSchedule, str]:
+def _schedule(
+    text: str, now: datetime, *, default_clock: tuple[int, int] | None, require_clock: bool,
+) -> tuple[ReminderSchedule, str]:
     text = re.sub(r"^(?:在\s*|到\s*|北京时间\s*)+", "", text.lstrip(TRIM))
     if match := DURATION.match(text):
         delay = _duration(match)
@@ -358,13 +390,12 @@ def _schedule(text: str, now: datetime) -> tuple[ReminderSchedule, str]:
         else:
             kind = "weekdays" if match["weekdays"] else "daily"
         rest = text[match.end():].lstrip(TRIM)
-        clock = _clock(rest)
-        if clock is None and (IMPRECISE_TIME.match(rest) or re.fullmatch(PERIOD, rest)):
-            raise ScheduleError(si_reply("具体几点提醒？比如早上 9 点。"))
-        hour, minute, rest = clock or (9, 0, rest)
+        if not require_clock and default_clock is None and not IMPRECISE_TIME.match(rest):
+            default_clock = (9, 0)
+        hour, minute, rest = _required_clock(rest, "具体几点提醒？比如早上 9 点。", default_clock)
         return ReminderSchedule(kind, hour, minute, weekday, month_day, month_days=month_days), rest
 
-    if absolute := _date_with_clock(text, now):
+    if absolute := _date_with_clock(text, now, default_clock):
         scheduled, rest = absolute
     elif clock := _clock(text):
         hour, minute, rest = clock
@@ -386,14 +417,41 @@ def _explicit_target(text: str) -> tuple[str, str]:
     return "", text
 
 
-def reminder_request(text: str, now: datetime | None = None, *, allow_immediate: bool = True) -> ReminderRequest | None:
+def scheduled_group_reminder(text: str) -> bool:
+    """Recognize clear scheduled requests in groups that already accept ordinary messages."""
+    if text.endswith(("?", "？")):
+        return False
+    text = POLITE.sub("", text, count=1)
+    verb = re.match(r"(?:提醒|通知|叫|喊)(?:一下)?", text)
+    if not verb:
+        return False
+    target, rest = _explicit_target(text[verb.end():].lstrip(TRIM))
+    if target == "self":
+        return starts_with_time(rest)
+    if target or not (day := CALENDAR_DATE.search(rest.translate(TIME_TRANSLATION))) or not day["month"]:
+        return False
+    name = rest[:day.start()].strip()
+    return bool(
+        name and rest[day.end():].strip(TRIM)
+        and not re.search(r"[\r\n，,、。；;：:！!？?@＠]", name)
+        and not TASK_START.search(name)
+    )
+
+
+def reminder_request(
+    text: str, now: datetime | None = None, *, allow_immediate: bool = True,
+    default_clock: tuple[int, int] | None = None, require_clock: bool = False,
+) -> ReminderRequest | None:
     """Recognize clear requests while distinguishing ordinary discussion from an incomplete reminder."""
     # Fold presentation-width punctuation and time digits without changing the reminder's wording.
     text = text.translate(TIME_TRANSLATION).strip(TRIM)
     command = REMINDER_COMMAND.match(text)
     if command:
         text = text[command.end():].lstrip(TRIM)
-    text = POLITE.sub("", text, count=1)
+    immediate_requested = False
+    if prelude := POLITE.match(text):
+        immediate_requested = IMMEDIATE_WORD.search(prelude[0]) is not None
+        text = text[prelude.end():]
     setup = SETUP.match(text)
     if setup:
         text = text[setup.end():].lstrip(TRIM)
@@ -405,7 +463,10 @@ def reminder_request(text: str, now: datetime | None = None, *, allow_immediate:
         return None
     now = _beijing(now) if now is not None else datetime.now(CHINA_TIME)
     target = ""
+    task = ""
+    date_includes_task = True
     immediate = False
+    clock_options = {"default_clock": default_clock, "require_clock": require_clock}
     try:
         if verb:
             target, task = _explicit_target(text[verb.end():].lstrip(TRIM))
@@ -413,31 +474,33 @@ def reminder_request(text: str, now: datetime | None = None, *, allow_immediate:
                 return None
             before = text[:verb.start()].rstrip(TRIM)
             if before:
-                schedule, suffix = _schedule(before, now)
+                date_includes_task = False
+                schedule, suffix = _schedule(before, now, **clock_options)
                 if suffix:
                     return ReminderRequest(error=si_reply("请把提醒日期和时间放在一起，比如明天早上 8 点。"), target=target) if explicit else None
             else:
                 if not starts_with_time(task):
                     main, comma, when = re.split(r"([，,；;])", task, maxsplit=1) if re.search(r"[，,；;]", task) else (task, "", "")
                     if comma and starts_with_time(when):
-                        schedule, suffix = _schedule(when, now)
+                        task = main
+                        date_includes_task = False
+                        schedule, suffix = _schedule(when, now, **clock_options)
                         if suffix:
                             raise ScheduleError(si_reply("请把日期和时间放在同一句里。"))
-                        task = main
                     elif allow_immediate:
                         schedule = _once(now)
                         immediate = True
                     else:
                         raise ScheduleError(si_reply("想在什么时候提醒？比如明天早上 8 点。"))
                 else:
-                    schedule, task = _schedule(task, now)
+                    schedule, task = _schedule(task, now, **clock_options)
         else:
             target, task = _explicit_target(text)
             if allow_immediate and not starts_with_time(task):
                 schedule = _once(now)
                 immediate = True
             else:
-                schedule, task = _schedule(task, now)
+                schedule, task = _schedule(task, now, **clock_options)
         task = task.strip(TRIM)
         if not explicit and PASSIVE_TASK.fullmatch(task):
             return None
@@ -445,6 +508,20 @@ def reminder_request(text: str, now: datetime | None = None, *, allow_immediate:
             raise ScheduleError(si_reply("到时候要提醒什么？请把待办内容也写上。"))
         if IMPRECISE_TIME.match(task):
             raise ScheduleError(si_reply("请写清楚具体的提醒日期和时间。"))
+        reminder = explicit or (verb is not None and re.search(r"提醒|通知", verb[0]) is not None)
+        if require_clock and reminder and immediate and not (immediate_requested or IMMEDIATE_WORD.match(task)):
+            if default_clock is None:
+                return ReminderRequest(task=task, target=target, missing_clock=True, allow_default_clock=True)
+            schedule = _once(ReminderSchedule("daily", *default_clock).next_after(now))
+            immediate = False
         return ReminderRequest(schedule, task, target=target, immediate=immediate)
+    except ClockRequired as error:
+        rest = error.rest.strip(TRIM)
+        if date_includes_task:
+            task = rest
+        return ReminderRequest(
+            task=task.strip(TRIM), target=target, error=str(error), missing_clock=date_includes_task or not rest,
+            allow_default_clock=error.allow_default,
+        )
     except (OverflowError, ScheduleError) as error:
         return ReminderRequest(error=str(error) if isinstance(error, ScheduleError) else si_reply("这个日期超出可用范围。"), target=target)
